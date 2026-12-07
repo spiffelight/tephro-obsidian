@@ -75,16 +75,31 @@ To run the server yourself (auto-start off):
 tephro-server "/path/to/vault" --port 7711
 ```
 
-## Privacy and files
+## Privacy, network use and files
 
-- The server listens only on `127.0.0.1`. When the plugin starts it, it gives the server a new
-  random access token each time, so other programs on your computer cannot query your vault
-  through it.
+**Network use.** The plugin talks only to the `tephro-server` program on your own computer, at
+`127.0.0.1` (localhost). Your notes are never sent anywhere. The one remote service involved is
+Hugging Face: on its first start, `tephro-server` downloads the free
+[`minishlab/potion-base-8M`](https://huggingface.co/minishlab/potion-base-8M) embedding model
+(about 30 MB) from `huggingface.co`, once, because Tephro needs it to compare meanings. To avoid
+that download, put the model folder on disk yourself and set **Embedding model folder**. The plugin
+has no telemetry, no account and no payment.
+
+**Files outside the vault.** The plugin runs the `tephro-server` program from the path you set
+(you download it yourself; the plugin never downloads or updates programs). `tephro-server` reads
+the embedding model from its cache folder (`%LOCALAPPDATA%\tephro` on Windows, `~/.cache/tephro`
+elsewhere) or from the folder you set. Nothing else outside the vault is read or written.
+
+**Files inside the vault.**
+
 - Tephro keeps its index in a hidden `.tephro/` folder inside the vault. Obsidian does not show
   dot-folders. Delete the folder to rebuild the index from scratch. If you sync the vault, you can
   exclude `.tephro/`.
 - The plugin only searches. It does not create, change or delete notes.
-- Nothing is sent over the network, except the one-time model download.
+
+**Local access.** The server listens only on `127.0.0.1`. When the plugin starts it, it gives the
+server a new random access token each time, so other programs on your computer cannot query your
+vault through it.
 
 ## How results map to notes
 

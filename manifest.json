@@ -1,9 +1,9 @@
 {
 	"id": "tephro",
 	"name": "Tephro",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"minAppVersion": "1.4.0",
-	"description": "Local semantic search and related notes, powered by a Tephro server running on your computer.",
+	"description": "Search your vault by meaning and see related notes, using a local Tephro server that runs on your computer.",
 	"author": "spiffelight",
 	"authorUrl": "https://github.com/spiffelight",
 	"isDesktopOnly": true

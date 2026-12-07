@@ -1,6 +1,6 @@
 {
 	"name": "tephro-obsidian",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"description": "Obsidian plugin: local semantic search and related notes through a Tephro server.",
 	"main": "main.js",
 	"private": true,

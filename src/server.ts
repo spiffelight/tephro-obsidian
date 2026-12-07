@@ -33,7 +33,7 @@ export function defaultBinaryName(): string {
 	return process.platform === "win32" ? "tephro-server.exe" : "tephro-server";
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
 
 /**
  * One launch of tephro-server. `launch` returns at once; `ready` settles when the server

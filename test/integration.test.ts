@@ -9,6 +9,9 @@ import { TephroClient, TephroError, isConnRefused } from "../src/client";
 import { fallbackId } from "../src/ids";
 import { LaunchError, ServerProcess } from "../src/server";
 
+// The plugin code uses window timers, as Obsidian asks; Node has no window.
+(globalThis as { window?: unknown }).window ??= globalThis;
+
 const BIN = process.env.TEPHRO_SERVER ?? "";
 const PORT = 17711 + Math.floor(Math.random() * 1000);
 const skip = !BIN && "set TEPHRO_SERVER to a tephro-server binary";

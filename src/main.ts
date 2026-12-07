@@ -85,12 +85,13 @@ export default class TephroPlugin extends Plugin {
 		});
 	}
 
-	async onunload() {
-		await this.stopServer();
+	onunload() {
+		void this.stopServer();
 	}
 
 	async loadSettings() {
-		this.settings = { ...DEFAULTS, ...(await this.loadData()) };
+		const saved = (await this.loadData()) as Partial<TephroSettings> | null;
+		this.settings = { ...DEFAULTS, ...saved };
 	}
 
 	async saveSettings() {
@@ -186,17 +187,14 @@ export default class TephroPlugin extends Plugin {
 	fileFor(item: { id: string; title: string }): TFile | null {
 		if (!this.idMap) {
 			const map = new Map<string, TFile>();
-			for (const f of this.app.vault.getMarkdownFiles()) {
-				const fmId = this.app.metadataCache.getFileCache(f)?.frontmatter?.id;
-				map.set(typeof fmId === "string" && fmId.trim() ? fmId.trim() : fallbackId(f.path), f);
-			}
+			for (const f of this.app.vault.getMarkdownFiles()) map.set(this.idOf(f), f);
 			this.idMap = map;
 		}
 		return this.idMap.get(item.id) ?? this.app.metadataCache.getFirstLinkpathDest(item.title, "");
 	}
 
 	idOf(file: TFile): string {
-		const fmId = this.app.metadataCache.getFileCache(file)?.frontmatter?.id;
+		const fmId: unknown = this.app.metadataCache.getFileCache(file)?.frontmatter?.id;
 		return typeof fmId === "string" && fmId.trim() ? fmId.trim() : fallbackId(file.path);
 	}
 
@@ -212,18 +210,18 @@ export default class TephroPlugin extends Plugin {
 	async activateRelatedView() {
 		const existing = this.app.workspace.getLeavesOfType(VIEW_RELATED);
 		if (existing.length) {
-			this.app.workspace.revealLeaf(existing[0]);
+			await this.app.workspace.revealLeaf(existing[0]);
 			return;
 		}
 		const leaf = this.app.workspace.getRightLeaf(false);
 		if (!leaf) return;
 		await leaf.setViewState({ type: VIEW_RELATED, active: true });
-		this.app.workspace.revealLeaf(leaf);
+		await this.app.workspace.revealLeaf(leaf);
 	}
 
 	refreshRelatedViews() {
 		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_RELATED)) {
-			(leaf.view as RelatedView).refresh();
+			void (leaf.view as RelatedView).refresh();
 		}
 	}
 }
@@ -271,7 +269,7 @@ class SearchModal extends SuggestModal<RecallItem> {
 		const q = query.trim();
 		const my = ++this.seq;
 		if (!q) return (this.last = []);
-		await new Promise((r) => setTimeout(r, 200));
+		await new Promise((r) => window.setTimeout(r, 200));
 		if (my !== this.seq) return this.last;
 		const client = await this.plugin.client();
 		if (!client) return [];

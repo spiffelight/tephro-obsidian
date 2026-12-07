@@ -1,0 +1,10 @@
+{
+	"id": "tephro",
+	"name": "Tephro",
+	"version": "0.1.0",
+	"minAppVersion": "1.4.0",
+	"description": "Local semantic search and related notes, powered by a Tephro server running on your computer.",
+	"author": "spiffelight",
+	"authorUrl": "https://github.com/spiffelight",
+	"isDesktopOnly": true
+}

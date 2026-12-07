@@ -6,6 +6,7 @@ import {
 	Plugin,
 	PluginSettingTab,
 	Setting,
+	SettingDefinitionItem,
 	SuggestModal,
 	TFile,
 	WorkspaceLeaf,
@@ -373,11 +374,105 @@ class RelatedView extends ItemView {
 	}
 }
 
+// Setting texts, shared by the declarative settings (Obsidian 1.13 and later) and display().
+const TEXT = {
+	about: "tephro-server",
+	binaryPath: ["tephro-server path", "Full path to the tephro-server program. Leave empty to use tephro-server from your PATH."],
+	autoStart: ["Start server automatically", "Start tephro-server for this vault when Obsidian opens, and stop it on close. Turn off to connect to a server you run yourself."],
+	port: ["Port", "Local port on 127.0.0.1. Use a different port for each open vault."],
+	modelPath: ["Embedding model folder", "Optional. Leave empty for Tephro's default model location."],
+	token: ["Token", "Only if your server was started with TEPHRO_TOKEN set."],
+	restart: ["Restart server", "Restart the server with these settings."],
+} as const;
+const BINARY_PLACEHOLDER = "C:\\Tools\\tephro\\tephro-server.exe";
+
+function aboutText(): DocumentFragment {
+	return createFragment((f) => {
+		f.appendText("Tephro needs the tephro-server program on this computer. Download it from ");
+		f.createEl("a", { text: "Tephro's GitHub releases", href: RELEASES_URL });
+		f.appendText(". It indexes this vault locally; nothing leaves your computer. Its index lives in the hidden .tephro folder in the vault.");
+	});
+}
+
+function portError(n: number): string | void {
+	if (!Number.isInteger(n) || n < 1 || n > 65535) return "Enter a port from 1 to 65535.";
+}
+
+type Key = keyof TephroSettings;
+
 class TephroSettingTab extends PluginSettingTab {
 	constructor(app: App, private plugin: TephroPlugin) {
 		super(app, plugin);
 	}
 
+	private statusText(): string {
+		const p = this.plugin;
+		return p.status === "error" ? `Server: error. ${p.lastError}` : `Server: ${p.status}`;
+	}
+
+	private addRestartButton(setting: Setting, onDone: () => void) {
+		setting.addButton((b) =>
+			b.setButtonText("Restart").onClick(async () => {
+				b.setDisabled(true);
+				await this.plugin.restartServer();
+				b.setDisabled(false);
+				onDone();
+			}),
+		);
+	}
+
+	/** Obsidian 1.13 and later: settings that appear in the settings search. */
+	getSettingDefinitions(): SettingDefinitionItem<Key>[] {
+		const s = this.plugin.settings;
+		return [
+			{ name: TEXT.about, desc: aboutText(), aliases: ["tephro", "semantic search", "memory"] },
+			{
+				name: TEXT.restart[0],
+				desc: this.statusText(),
+				render: (setting) => {
+					setting.setDesc(this.statusText());
+					this.addRestartButton(setting, () => setting.setDesc(this.statusText()));
+				},
+			},
+			{
+				name: TEXT.binaryPath[0],
+				desc: TEXT.binaryPath[1],
+				control: { type: "text", key: "binaryPath", placeholder: BINARY_PLACEHOLDER },
+			},
+			{ name: TEXT.autoStart[0], desc: TEXT.autoStart[1], control: { type: "toggle", key: "autoStart" } },
+			{
+				name: TEXT.port[0],
+				desc: TEXT.port[1],
+				control: { type: "number", key: "port", min: 1, max: 65535, step: 1, validate: portError },
+			},
+			{
+				name: TEXT.modelPath[0],
+				desc: TEXT.modelPath[1],
+				visible: () => s.autoStart,
+				control: { type: "text", key: "modelPath" },
+			},
+			{
+				name: TEXT.token[0],
+				desc: TEXT.token[1],
+				visible: () => !s.autoStart,
+				control: { type: "text", key: "token" },
+			},
+		];
+	}
+
+	getControlValue(key: string): unknown {
+		return this.plugin.settings[key as Key];
+	}
+
+	async setControlValue(key: string, value: unknown): Promise<void> {
+		const s = this.plugin.settings as unknown as Record<string, unknown>;
+		s[key] = typeof value === "string" ? value.trim() : value;
+		await this.plugin.saveSettings();
+		// Show the model folder or the token field, to match auto-start.
+		if (key === "autoStart") this.refreshDomState();
+	}
+
+	/** Obsidian before 1.13 renders the tab here. */
 	display() {
 		const { containerEl } = this;
 		containerEl.empty();
@@ -387,17 +482,14 @@ class TephroSettingTab extends PluginSettingTab {
 		status.createSpan({ text: `Server: ${this.plugin.status}` });
 		if (this.plugin.status === "error") status.createDiv({ cls: "tephro-error", text: this.plugin.lastError });
 
-		const help = containerEl.createDiv({ cls: "setting-item-description" });
-		help.appendText("Tephro needs the tephro-server program on this computer. Download it from ");
-		help.createEl("a", { text: "Tephro's GitHub releases", href: RELEASES_URL });
-		help.appendText(". It indexes this vault locally; nothing leaves your computer. Its index lives in the hidden .tephro folder in the vault.");
+		containerEl.createDiv({ cls: "setting-item-description" }).append(aboutText());
 
 		new Setting(containerEl)
-			.setName("tephro-server path")
-			.setDesc("Full path to the tephro-server program. Leave empty to use tephro-server from your PATH.")
+			.setName(TEXT.binaryPath[0])
+			.setDesc(TEXT.binaryPath[1])
 			.addText((t) =>
 				t
-					.setPlaceholder("C:\\Tools\\tephro\\tephro-server.exe")
+					.setPlaceholder(BINARY_PLACEHOLDER)
 					.setValue(s.binaryPath)
 					.onChange(async (v) => {
 						s.binaryPath = v.trim();
@@ -406,8 +498,8 @@ class TephroSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName("Start server automatically")
-			.setDesc("Start tephro-server for this vault when Obsidian opens, and stop it on close. Turn off to connect to a server you run yourself.")
+			.setName(TEXT.autoStart[0])
+			.setDesc(TEXT.autoStart[1])
 			.addToggle((t) =>
 				t.setValue(s.autoStart).onChange(async (v) => {
 					s.autoStart = v;
@@ -417,49 +509,30 @@ class TephroSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName("Port")
-			.setDesc("Local port on 127.0.0.1. Use a different port for each open vault.")
+			.setName(TEXT.port[0])
+			.setDesc(TEXT.port[1])
 			.addText((t) =>
 				t.setValue(String(s.port)).onChange(async (v) => {
 					const n = Number(v);
-					if (Number.isInteger(n) && n > 0 && n < 65536) {
+					if (!portError(n)) {
 						s.port = n;
 						await this.plugin.saveSettings();
 					}
 				}),
 			);
 
-		if (s.autoStart) {
-			new Setting(containerEl)
-				.setName("Embedding model folder")
-				.setDesc("Optional. Leave empty for Tephro's default model location.")
-				.addText((t) =>
-					t.setValue(s.modelPath).onChange(async (v) => {
-						s.modelPath = v.trim();
-						await this.plugin.saveSettings();
-					}),
-				);
-		} else {
-			new Setting(containerEl)
-				.setName("Token")
-				.setDesc("Only if your server was started with TEPHRO_TOKEN set.")
-				.addText((t) =>
-					t.setValue(s.token).onChange(async (v) => {
-						s.token = v.trim();
-						await this.plugin.saveSettings();
-					}),
-				);
-		}
-
+		const [name, desc] = s.autoStart ? TEXT.modelPath : TEXT.token;
+		const field = s.autoStart ? "modelPath" : "token";
 		new Setting(containerEl)
-			.setName("Apply")
-			.setDesc("Restart the server with these settings.")
-			.addButton((b) =>
-				b.setButtonText("Restart server").onClick(async () => {
-					b.setDisabled(true);
-					await this.plugin.restartServer();
-					this.display();
+			.setName(name)
+			.setDesc(desc)
+			.addText((t) =>
+				t.setValue(s[field]).onChange(async (v) => {
+					s[field] = v.trim();
+					await this.plugin.saveSettings();
 				}),
 			);
+
+		this.addRestartButton(new Setting(containerEl).setName(TEXT.restart[0]).setDesc(TEXT.restart[1]), () => this.display());
 	}
 }

@@ -19,7 +19,7 @@ export interface LaunchOptions {
 export class LaunchError extends Error {
 	constructor(
 		message: string,
-		readonly kind: "missing-binary" | "port-busy" | "exited" | "timeout",
+		readonly kind: "missing-binary" | "port-busy" | "exited" | "timeout" | "stopped",
 	) {
 		super(message);
 	}
@@ -35,19 +35,45 @@ export function defaultBinaryName(): string {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * One launch of tephro-server. `launch` returns at once; `ready` settles when the server
+ * answers (or the launch fails). `stop` and `kill` work at any point, also while starting,
+ * so a launch that is no longer wanted never leaves a server running.
+ */
 export class ServerProcess {
 	private child: ChildProcess | null = null;
 	private tail: string[] = [];
 	private exitInfo: string | null = null;
+	private stopped = false;
+	private isReady = false;
 	readonly client: TephroClient;
+	readonly ready: Promise<void>;
 	/** Lines from stderr that the user should see (e.g. no model found). */
 	warnings: string[] = [];
 
-	private constructor(private readonly opts: LaunchOptions, token: string) {
-		this.client = new TephroClient(opts.port, token);
+	private constructor(private readonly opts: LaunchOptions) {
+		// A fresh bearer token per launch, so other local programs cannot use this vault's server.
+		this.client = new TephroClient(opts.port, randomBytes(24).toString("hex"));
+		this.ready = this.boot();
+		this.ready.catch(() => {}); // callers that never await `ready` must not see an unhandled rejection
+	}
+
+	static launch(opts: LaunchOptions): ServerProcess {
+		return new ServerProcess(opts);
 	}
 
 	static async start(opts: LaunchOptions): Promise<ServerProcess> {
+		const sp = ServerProcess.launch(opts);
+		await sp.ready;
+		return sp;
+	}
+
+	private checkStopped() {
+		if (this.stopped) throw new LaunchError("The launch was stopped.", "stopped");
+	}
+
+	private async boot(): Promise<void> {
+		const opts = this.opts;
 		const binary = opts.binary ? expandHome(opts.binary.trim()) : defaultBinaryName();
 		if (opts.binary && !fs.existsSync(binary)) {
 			throw new LaunchError(`tephro-server not found at ${binary}`, "missing-binary");
@@ -59,6 +85,7 @@ export class ServerProcess {
 		const probe = new TephroClient(opts.port, null);
 		const freeBy = Date.now() + (opts.portWaitMs ?? 6000);
 		for (;;) {
+			this.checkStopped();
 			let busy: string;
 			try {
 				await probe.health(1500);
@@ -72,27 +99,25 @@ export class ServerProcess {
 			}
 			await sleep(300);
 		}
+		this.checkStopped();
 
-		// A fresh bearer token per launch, so other local programs cannot use this vault's server.
-		const token = randomBytes(24).toString("hex");
-		const sp = new ServerProcess(opts, token);
 		const args = [opts.vault, "--port", String(opts.port), "--host", "127.0.0.1"];
 		if (opts.model.trim()) args.push("--model", expandHome(opts.model.trim()));
 		// Run from the binary's folder so a `models/` folder unpacked next to it is found.
 		const cwd = opts.binary ? path.dirname(binary) : undefined;
 		const child = spawn(binary, args, {
 			cwd,
-			env: { ...process.env, TEPHRO_TOKEN: token },
+			env: { ...process.env, TEPHRO_TOKEN: this.client.token ?? "" },
 			stdio: ["ignore", "pipe", "pipe"],
 			windowsHide: true,
 		});
-		sp.child = child;
+		this.child = child;
 		const onData = (buf: Buffer) => {
 			for (const line of buf.toString("utf8").split(/\r?\n/)) {
 				if (!line.trim()) continue;
-				sp.tail.push(line);
-				if (sp.tail.length > 40) sp.tail.shift();
-				if (/hashing embedder|no model at|file watching unavailable/i.test(line)) sp.warnings.push(line);
+				this.tail.push(line);
+				if (this.tail.length > 40) this.tail.shift();
+				if (/hashing embedder|no model at|file watching unavailable/i.test(line)) this.warnings.push(line);
 				opts.onLog?.(line);
 			}
 		};
@@ -101,50 +126,63 @@ export class ServerProcess {
 		const failed: { err: (Error & { code?: string }) | null } = { err: null };
 		child.once("error", (e) => (failed.err = e));
 		child.once("exit", (code, signal) => {
-			sp.exitInfo = `exited with ${signal ?? `code ${code}`}`;
-			sp.child = null;
+			this.exitInfo = `exited with ${signal ?? `code ${code}`}`;
+			if (this.child === child) this.child = null;
 		});
 
 		const deadline = Date.now() + opts.readyTimeoutMs;
 		while (Date.now() < deadline) {
+			this.checkStopped();
 			const err = failed.err;
 			if (err) {
-				sp.child = null;
+				this.child = null;
 				if (err.code === "ENOENT") {
 					throw new LaunchError(`Could not run ${binary}: file not found.`, "missing-binary");
 				}
 				throw new LaunchError(`Could not run ${binary}: ${err.message}`, "exited");
 			}
-			if (sp.exitInfo) {
-				throw new LaunchError(`tephro-server ${sp.exitInfo}:\n${sp.tail.slice(-8).join("\n")}`, "exited");
+			if (this.exitInfo) {
+				throw new LaunchError(`tephro-server ${this.exitInfo}:\n${this.tail.slice(-8).join("\n")}`, "exited");
 			}
 			try {
-				await sp.client.health(1500);
-				return sp;
+				await this.client.health(1500);
+				this.checkStopped();
+				this.isReady = true;
+				return;
 			} catch (e) {
+				if (e instanceof LaunchError) throw e;
 				if (e instanceof TephroError) {
-					sp.kill();
+					this.kill();
 					throw new LaunchError(`Port ${opts.port} answered with: ${e.message}`, "port-busy");
 				}
 			}
 			await sleep(400);
 		}
-		sp.kill();
+		this.kill();
 		throw new LaunchError(`tephro-server did not answer within ${opts.readyTimeoutMs / 1000} s.`, "timeout");
 	}
 
+	/** The server answers requests. */
 	get running(): boolean {
-		return this.child !== null;
+		return this.isReady && this.child !== null;
 	}
 
 	logTail(): string {
 		return this.tail.join("\n");
 	}
 
-	/** Ask the server to flush and exit; force-kill if it has not exited after `graceMs`. */
+	/**
+	 * Ask a ready server to flush and exit; force-kill if it has not exited after `graceMs`.
+	 * A server that is still starting is killed at once (its index is rebuilt from the notes).
+	 */
 	async stop(graceMs = 4000): Promise<void> {
+		this.stopped = true;
 		const child = this.child;
 		if (!child) return;
+		if (!this.isReady) {
+			this.kill();
+			return;
+		}
 		const exited = new Promise<void>((r) => child.once("exit", () => r()));
 		try {
 			await this.client.shutdown();
@@ -157,6 +195,8 @@ export class ServerProcess {
 
 	/** Immediate kill, for app quit where async work may not finish. */
 	kill(): void {
+		this.stopped = true;
+		this.isReady = false;
 		if (this.child && this.child.exitCode === null) this.child.kill();
 		this.child = null;
 	}

@@ -43,7 +43,6 @@ export default class TephroPlugin extends Plugin {
 	lastError = "";
 	private statusEl: HTMLElement | null = null;
 	private idMap: Map<string, TFile> | null = null;
-	private starting: Promise<void> | null = null;
 
 	async onload() {
 		await this.loadSettings();
@@ -100,7 +99,7 @@ export default class TephroPlugin extends Plugin {
 
 	setStatus(s: Status, detail = "") {
 		this.status = s;
-		if (s === "error") this.lastError = detail;
+		this.lastError = s === "error" ? detail : "";
 		const label = { off: "off", starting: "starting…", ready: "ready", error: "error" }[s];
 		this.statusEl?.setText(`Tephro: ${label}`);
 		this.statusEl?.setAttr("title", detail || `Tephro server ${label}`);
@@ -111,33 +110,35 @@ export default class TephroPlugin extends Plugin {
 		return adapter instanceof FileSystemAdapter ? adapter.getBasePath() : null;
 	}
 
+	/** Start a server unless one is running or starting; resolves when that launch settles. */
 	async startServer(): Promise<void> {
-		if (this.starting) return this.starting;
-		this.starting = this.doStart().finally(() => (this.starting = null));
-		return this.starting;
-	}
-
-	private async doStart() {
-		if (this.server?.running) return;
+		if (this.server) return this.server.ready.catch(() => {});
 		const vault = this.vaultPath();
 		if (!vault) {
 			this.setStatus("error", "This vault is not on the local file system.");
 			return;
 		}
 		this.setStatus("starting");
+		// Keep the launch in `this.server` from the start, so stop, restart and unload reach it
+		// even while it is still indexing.
+		const sp = ServerProcess.launch({
+			binary: this.settings.binaryPath,
+			vault,
+			port: this.settings.port,
+			model: this.settings.modelPath,
+			// The first run may download the embedding model and index every note.
+			readyTimeoutMs: 180_000,
+		});
+		this.server = sp;
 		try {
-			this.server = await ServerProcess.start({
-				binary: this.settings.binaryPath,
-				vault,
-				port: this.settings.port,
-				model: this.settings.modelPath,
-				// The first run may download the embedding model and index every note.
-				readyTimeoutMs: 180_000,
-			});
+			await sp.ready;
+			if (this.server !== sp) return; // stopped or replaced meanwhile
 			this.setStatus("ready");
-			for (const w of this.server.warnings) new Notice(`Tephro: ${w}`, 10000);
+			for (const w of sp.warnings) new Notice(`Tephro: ${w}`, 10000);
 			this.refreshRelatedViews();
 		} catch (e) {
+			if (this.server !== sp) return; // a stopped launch is not an error
+			this.server = null;
 			const msg = (e as Error).message;
 			this.setStatus("error", msg);
 			this.refreshRelatedViews();
@@ -170,8 +171,9 @@ export default class TephroPlugin extends Plugin {
 		if (!this.settings.autoStart) {
 			return new TephroClient(this.settings.port, this.settings.token || null);
 		}
-		if (this.starting) await this.starting;
-		if (this.server?.running) return this.server.client;
+		const sp = this.server;
+		if (sp) await sp.ready.catch(() => {});
+		if (sp && sp === this.server && sp.running) return sp.client;
 		new Notice(
 			this.status === "error"
 				? `Tephro is not running: ${this.lastError}`

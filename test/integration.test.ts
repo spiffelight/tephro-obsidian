@@ -101,6 +101,29 @@ test("a start right after a stop waits for the port (plugin reload)", { skip }, 
 	assert.equal(byId.get((await top("red gates shrine", 1))[0].id), "Fushimi Inari.md");
 });
 
+test("stopping a launch that is still starting leaves no server behind", { skip }, async () => {
+	// A second vault on its own port, so this launch is still indexing when we stop it.
+	const big = fs.mkdtempSync(path.join(os.tmpdir(), "tephro-obsidian-big-"));
+	fs.mkdirSync(path.join(big, ".obsidian"));
+	for (let i = 0; i < 3000; i++) fs.writeFileSync(path.join(big, `n${i}.md`), `Note ${i} about topic ${i % 37} and more words ${i * 7}.`);
+	const port = PORT + 2;
+	try {
+		const sp = ServerProcess.launch({ binary: BIN, vault: big, port, model: "", readyTimeoutMs: 120_000 });
+		await new Promise((r) => setTimeout(r, 300));
+		await sp.stop();
+		await assert.rejects(sp.ready, (e) => e instanceof LaunchError && e.kind === "stopped");
+		await new Promise((r) => setTimeout(r, 1500));
+		await assert.rejects(new TephroClient(port, null).health(1000), (e) => isConnRefused(e));
+		// The interrupted index recovers on the next start.
+		const again = await ServerProcess.start({ binary: BIN, vault: big, port, model: "", readyTimeoutMs: 120_000 });
+		const hit = (await again.client.recall("Note 1234", { k: 3 })).items[0];
+		await again.stop();
+		assert.equal(hit?.id, fallbackId("n1234.md"));
+	} finally {
+		fs.rmSync(big, { recursive: true, force: true });
+	}
+});
+
 test("a missing binary reports missing-binary", async () => {
 	await assert.rejects(
 		ServerProcess.start({ binary: path.join(os.tmpdir(), "no-such-tephro-server.exe"), vault: os.tmpdir(), port: PORT + 1, model: "", readyTimeoutMs: 2000 }),

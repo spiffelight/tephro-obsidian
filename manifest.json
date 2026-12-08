@@ -1,7 +1,7 @@
 {
 	"id": "tephro",
 	"name": "Tephro",
-	"version": "0.1.4",
+	"version": "0.1.5",
 	"minAppVersion": "1.7.2",
 	"description": "Search your vault by meaning and see related notes, using a local Tephro server that runs on your computer.",
 	"author": "spiffelight",

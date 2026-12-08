@@ -11,7 +11,6 @@ import {
 	TFile,
 	WorkspaceLeaf,
 	debounce,
-	requireApiVersion,
 } from "obsidian";
 import { RecallItem, TephroClient } from "./client";
 import { fallbackId } from "./ids";
@@ -471,9 +470,6 @@ class TephroSettingTab extends PluginSettingTab {
 		const s = this.plugin.settings as unknown as Record<string, unknown>;
 		s[key] = typeof value === "string" ? value.trim() : value;
 		await this.plugin.saveSettings();
-		// Show the model folder or the token field, to match auto-start.
-		// setControlValue runs only on 1.13 and later; the check also documents that.
-		if (key === "autoStart" && requireApiVersion("1.13.0")) this.refreshDomState();
 	}
 
 	/** Obsidian before 1.13 renders the tab here. */

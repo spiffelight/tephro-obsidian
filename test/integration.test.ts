@@ -148,6 +148,9 @@ test("buildServerArgs auto-detects models/ember-v4-q8 and prefers ember-cross-v2
 		fs.writeFileSync(path.join(q8, "ember-cross-v2.bin"), "");
 		const argsV2 = buildServerArgs({ vault: tmp, port: 7711, model: "" }, bin, true);
 		assert.deepEqual(argsV2, [tmp, "--port", "7711", "--host", "127.0.0.1", "--model", q8, "--ember-cross", path.join(q8, "ember-cross-v2.bin")]);
+		const nc = path.join(tmp, "ember-neural-cross-l2.bin");
+		const argsNc = buildServerArgs({ vault: tmp, port: 7711, model: "", neuralCross: nc }, bin, true);
+		assert.deepEqual(argsNc, [tmp, "--port", "7711", "--host", "127.0.0.1", "--model", q8, "--ember-cross", path.join(q8, "ember-cross-v2.bin"), "--neural-cross", nc]);
 	} finally {
 		fs.rmSync(tmp, { recursive: true, force: true });
 	}

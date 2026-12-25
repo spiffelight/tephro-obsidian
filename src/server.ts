@@ -11,6 +11,7 @@ export interface LaunchOptions {
 	vault: string; // absolute vault folder
 	port: number;
 	model: string; // optional embedding model folder, "" for Tephro's default lookup
+	neuralCross?: string; // optional EMBX0003 neural cross-encoder binary path, "" to disable
 	readyTimeoutMs: number;
 	portWaitMs?: number; // how long to wait for a busy port to free up (default 6 s)
 	onLog?: (line: string) => void;
@@ -41,7 +42,7 @@ export function defaultBinaryName(): string {
  * negligible latency overhead.
  */
 export function buildServerArgs(
-	opts: Pick<LaunchOptions, "vault" | "port" | "model">,
+	opts: Pick<LaunchOptions, "vault" | "port" | "model" | "neuralCross">,
 	binary: string,
 	hasExplicitBinary: boolean,
 ): string[] {
@@ -66,6 +67,10 @@ export function buildServerArgs(
 				break;
 			}
 		}
+	}
+	const neuralCross = opts.neuralCross?.trim() ? expandHome(opts.neuralCross.trim()) : "";
+	if (neuralCross) {
+		args.push("--neural-cross", neuralCross);
 	}
 	return args;
 }

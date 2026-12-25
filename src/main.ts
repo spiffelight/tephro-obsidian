@@ -24,6 +24,7 @@ interface TephroSettings {
 	port: number;
 	autoStart: boolean;
 	modelPath: string;
+	neuralCrossPath: string;
 	token: string; // only for a server you start yourself (auto-start off)
 }
 
@@ -32,6 +33,7 @@ const DEFAULTS: TephroSettings = {
 	port: 7711,
 	autoStart: true,
 	modelPath: "",
+	neuralCrossPath: "",
 	token: "",
 };
 
@@ -128,6 +130,7 @@ export default class TephroPlugin extends Plugin {
 			vault,
 			port: this.settings.port,
 			model: this.settings.modelPath,
+			neuralCross: this.settings.neuralCrossPath,
 			// The first run may download the embedding model and index every note.
 			readyTimeoutMs: 180_000,
 		});
@@ -380,7 +383,8 @@ const TEXT = {
 	binaryPath: ["tephro-server path", "Full path to the tephro-server program. Leave empty to use tephro-server from your PATH."],
 	autoStart: ["Start server automatically", "Start tephro-server for this vault when Obsidian opens, and stop it on close. Turn off to connect to a server you run yourself."],
 	port: ["Port", "Local port on 127.0.0.1. Use a different port for each open vault."],
-	modelPath: ["Embedding model folder", "Optional. Leave empty for Tephro's default lookup (or models/ember-v4-q8 next to tephro-server). Automatically enables ember-cross.bin if present."],
+	modelPath: ["Embedding model folder", "Optional. Leave empty for Tephro's default lookup (or models/ember-v4-q8 next to tephro-server). Automatically enables ember-cross-v2.bin or ember-cross.bin if present."],
+	neuralCrossPath: ["Neural cross-encoder (.bin)", "Optional. Path to an EMBX0003 INT8 cross-encoder (e.g. ember-neural-cross-l2.bin or ember-neural-cross-l6.bin) for higher rerank accuracy."],
 	token: ["Token", "Only if your server was started with TEPHRO_TOKEN set."],
 	restart: ["Restart server", "Restart the server with these settings."],
 } as const;
@@ -452,6 +456,12 @@ class TephroSettingTab extends PluginSettingTab {
 				desc: TEXT.modelPath[1],
 				visible: () => s.autoStart,
 				control: { type: "text", key: "modelPath" },
+			},
+			{
+				name: TEXT.neuralCrossPath[0],
+				desc: TEXT.neuralCrossPath[1],
+				visible: () => s.autoStart,
+				control: { type: "text", key: "neuralCrossPath" },
 			},
 			{
 				name: TEXT.token[0],
@@ -532,6 +542,18 @@ class TephroSettingTab extends PluginSettingTab {
 					await this.plugin.saveSettings();
 				}),
 			);
+
+		if (s.autoStart) {
+			new Setting(containerEl)
+				.setName(TEXT.neuralCrossPath[0])
+				.setDesc(TEXT.neuralCrossPath[1])
+				.addText((t) =>
+					t.setValue(s.neuralCrossPath).onChange(async (v) => {
+						s.neuralCrossPath = v.trim();
+						await this.plugin.saveSettings();
+					}),
+				);
+		}
 
 		this.addRestartButton(new Setting(containerEl).setName(TEXT.restart[0]).setDesc(TEXT.restart[1]), () => this.display());
 	}

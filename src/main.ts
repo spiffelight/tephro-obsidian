@@ -384,7 +384,7 @@ const TEXT = {
 	autoStart: ["Start server automatically", "Start tephro-server for this vault when Obsidian opens, and stop it on close. Turn off to connect to a server you run yourself."],
 	port: ["Port", "Local port on 127.0.0.1. Use a different port for each open vault."],
 	modelPath: ["Embedding model folder", "Optional. Leave empty for Tephro's default lookup (or models/ember-v4-q8 next to tephro-server). Automatically enables ember-cross-v2.bin or ember-cross.bin if present."],
-	neuralCrossPath: ["Neural cross-encoder (.bin)", "Optional. Path to an EMBX0003 INT8 cross-encoder (e.g. ember-neural-cross-l2.bin or ember-neural-cross-l6.bin) for higher rerank accuracy."],
+	neuralCrossPath: ["Neural cross-encoder", "Optional. Enter l2 (fast, 16 MB), l6 (flagship, 23 MB), or a local EMBX0003 .bin path for higher rerank accuracy."],
 	token: ["Token", "Only if your server was started with TEPHRO_TOKEN set."],
 	restart: ["Restart server", "Restart the server with these settings."],
 } as const;

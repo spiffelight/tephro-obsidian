@@ -55,7 +55,8 @@ The sections below are for troubleshooting and advanced use. You do not need the
 | tephro-server path | empty (use `PATH`) | Full path to the `tephro-server` program. |
 | Start server automatically | on | Start the server when the vault opens and stop it when Obsidian closes. Turn off to use a server you run yourself. |
 | Port | `7711` | Local port on `127.0.0.1`. Give each vault that you open at the same time its own port. |
-| Embedding model folder | empty | Optional model folder, passed as `--model`. |
+| Embedding model folder | empty | Optional model folder, passed as `--model`. Auto-detects `models/ember-v4-q8` and `ember-cross-v2.bin` when bundled next to `tephro-server`. |
+| Neural cross-encoder | empty | Optional. Enter `l2` (fast 16 MB), `l6` (flagship 23 MB), or a local `EMBX0003` `.bin` path, passed as `--neural-cross`. |
 | Token | empty | Shown only when auto-start is off: the `TEPHRO_TOKEN` of your own server, if you set one. |
 
 To run the server yourself (auto-start off):

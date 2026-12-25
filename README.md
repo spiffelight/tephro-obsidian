@@ -1,128 +1,82 @@
 # Tephro for Obsidian
 
-Find notes by what they mean, not only by the words in them. Search for "why is my laptop slow"
-and find your note "Speeding up my PC".
+Find notes by what they mean, not just the exact words you typed. Search for *"why is my laptop slow"*
+and find your note *"Speeding up my PC"*.
 
-- **Search by meaning**: click the magnifier icon in the left ribbon.
-- **Related notes**: a side panel shows the notes about the same topic as the note you read.
-
-Everything stays on your computer. No account, no API key, no cloud.
+- **Works right out of the box** — install, enable, and start searching. No terminal, no extra programs, no accounts, no API keys.
+- **Desktop and mobile** — runs natively inside Obsidian on Windows, macOS, Linux, iOS, and Android.
+- **100% private** — everything runs locally on your device. Your notes are never uploaded, and Tephro never edits or deletes them.
+- **Search by meaning** — click the magnifier icon in the left ribbon (or run **Tephro: Search memory**).
+- **Related notes** — open the **Related notes** side panel to see notes about the same topic as the one you are reading.
 
 ## Get started
 
-1. **Download Tephro.** Get the file for your system from
-   [Tephro's releases](https://github.com/spiffelight/tephro/releases) and unzip it to a folder
-   that you keep, for example `C:\Tools\tephro`.
-2. **Install this plugin.** In Obsidian, open **Settings → Community plugins → Browse**, search for
-   **Tephro**, then select **Install** and **Enable**.
-3. **Connect them.** Open **Settings → Tephro**. In **tephro-server path**, paste the full path to
-   the `tephro-server` file that you unzipped, for example `C:\Tools\tephro\tephro-server.exe`.
-   Then select **Restart**.
+1. In Obsidian, open **Settings → Community plugins → Browse**, search for **Tephro**, and click **Install** then **Enable**.
+2. Wait a few seconds while Tephro downloads its small local search model (~8 MB, one-time only) and reads your notes.
+3. Click the magnifier icon in the left ribbon — you're ready!
 
-That is all. The first start reads all your notes once, which takes some time in a large vault.
-After that, Tephro starts quickly.
+That's it. Next time you open Obsidian, Tephro reuses its local cache and starts almost instantly.
 
 ## Use it
 
-- **Search**: click the magnifier icon, or run **Tephro: Search memory** from the command palette
-  (Ctrl+P). Press Enter to open a note, or Ctrl+Enter to open it in a new tab.
-- **Related notes**: run **Tephro: Show related notes**. The panel updates when you open another
-  note or edit the note.
-- The status bar shows `Tephro: ready` when Tephro works. If it shows `error`, hover over it to see
-  why.
-
-Tephro works only in Obsidian for desktop (Windows, macOS, Linux). The plugin only reads your notes.
-It does not create, change or delete them.
+- **Search**: click the magnifier icon, or run **Tephro: Search memory** from the command palette (`Ctrl+P` / `Cmd+P`). Press `Enter` to open a note, or `Ctrl+Enter` (`Cmd+Enter`) to open it in a new tab.
+- **Related notes**: run **Tephro: Show related notes**. The side panel updates automatically as you switch notes or write.
+- **Status bar**: shows `Tephro: ready` once indexing finishes. Hover over it to see how many notes are searchable.
+- **Offline**: if you install Tephro while offline, keyword search still works right away. Once you're online, open **Settings → Tephro** and click **Download meaning model**.
 
 ---
 
-## More details
+## Privacy, network use, and files
 
-The sections below are for troubleshooting and advanced use. You do not need them to get started.
+- **Your notes never leave your device.** Tephro only searches locally; it has no telemetry, no account, no cloud server, and no paid features.
+- **One-time model data download (non-executable).** On first enable in the default Built-in mode, Tephro downloads three static data files (~8.1 MB total) from [Tephro's GitHub release](https://github.com/spiffelight/tephro/releases/tag/v0.6.0):
+  - `model.safetensors` (`ember-v4-q8`, 7.3 MB quantized word-embedding table)
+  - `tokenizer.json` (668 KB vocabulary)
+  - `ember-cross-v2.bin` (104 KB reranker weights)
+  Every file is verified against a pinned SHA-256 checksum before saving. The plugin **never** downloads or executes programs or remote code.
+- **Files stored in your vault.** Tephro stores its local model cache and search index inside a hidden `.tephro/` folder at the root of your vault. Obsidian hides dot-folders automatically, and you can safely delete `.tephro/` at any time to rebuild from scratch. If you use a sync service, you can exclude `.tephro/`.
+- **Read-only on your notes.** Tephro never creates, modifies, or deletes any of your markdown notes.
 
-### Troubleshooting
+---
 
-- **"tephro-server not found"**: check the path in **Settings → Tephro**. It must point to the
-  program file, not to the folder. If `tephro-server` is on your `PATH`, you can leave it empty.
-- **macOS and Linux**: make the program executable once: `chmod +x tephro-server`.
-- **Two vaults open at the same time**: give each vault its own **Port** in **Settings → Tephro**.
-- You can also build `tephro-server` from source with Rust: `cargo install tephro`.
+## Power users: optional external desktop server
 
-### Settings
+Most users should leave **Settings → Tephro → How Tephro runs** on **Built-in (Recommended)**.
 
-| Setting | Default | Meaning |
-| --- | --- | --- |
-| tephro-server path | empty (use `PATH`) | Full path to the `tephro-server` program. |
-| Start server automatically | on | Start the server when the vault opens and stop it when Obsidian closes. Turn off to use a server you run yourself. |
-| Port | `7711` | Local port on `127.0.0.1`. Give each vault that you open at the same time its own port. |
-| Embedding model folder | empty | Optional model folder, passed as `--model`. Auto-detects `models/ember-v4-q8` and `ember-cross-v2.bin` when bundled next to `tephro-server`. |
-| Neural cross-encoder | empty | Optional. Enter `l2` (fast 16 MB), `l6` (flagship 23 MB), or a local `EMBX0003` `.bin` path, passed as `--neural-cross`. |
-| Token | empty | Shown only when auto-start is off: the `TEPHRO_TOKEN` of your own server, if you set one. |
+On desktop (Windows, macOS, Linux), you can optionally switch to **External desktop server** if you:
+- have a very large vault (10,000+ notes) and want native Rust AVX2 / memory-mapped speed,
+- want Tephro's heavier neural rerankers (`Ember-Neural-Cross-L2` / `L6`), or
+- already share your vault with AI assistants like Claude or Cursor via `tephro-mcp`.
 
-To run the server yourself (auto-start off):
+### Setting up the external desktop server
 
-```sh
-tephro-server "/path/to/vault" --port 7711
-```
+1. Download the `tephro` bundle for your OS from [Tephro's releases](https://github.com/spiffelight/tephro/releases) and unzip it (for example `C:\Tools\tephro`). On macOS/Linux, run `chmod +x tephro-server`.
+2. In Obsidian, open **Settings → Tephro**, change **How Tephro runs** to **External desktop server (Power users)**, paste the full path to `tephro-server`, and click **Restart**.
 
-### Privacy, network use and files
+When running in external server mode, the plugin talks only to `127.0.0.1` with a fresh random `TEPHRO_TOKEN` per launch so no other local program can query your vault. If you open two vaults at the same time in server mode, give each vault its own **Local port**.
 
-**Network use.** The plugin talks only to the `tephro-server` program on your own computer, at
-`127.0.0.1` (localhost). Your notes are never sent anywhere. The one remote service involved is
-Hugging Face: on its first start, `tephro-server` downloads the free
-[`minishlab/potion-base-8M`](https://huggingface.co/minishlab/potion-base-8M) embedding model
-(about 30 MB) from `huggingface.co`, once, because Tephro needs it to compare meanings. To avoid
-that download — or to use Tephro `v0.3.1`'s quantized `7.3 MiB` `ember-v4-q8` bundle (~22 MiB RAM,
-with automatic `ember-cross.bin` reranking) — put the model folder on disk yourself and set
-**Embedding model folder**, or place it in `models/ember-v4-q8` (or `models/potion-base-8M`) next to
-`tephro-server`. The plugin has no telemetry, no account and no payment.
+---
 
-**Files outside the vault.** The plugin runs the `tephro-server` program from the path you set
-(you download it yourself; the plugin never downloads or updates programs). `tephro-server` reads
-the embedding model from its cache folder (`%LOCALAPPDATA%\tephro` on Windows, `~/.cache/tephro`
-elsewhere) or from the folder you set. Nothing else outside the vault is read or written.
+## Manual install
 
-**Files inside the vault.**
+1. Download `main.js`, `manifest.json`, and `styles.css` from this repository's [releases](https://github.com/spiffelight/tephro-obsidian/releases).
+2. Place them in `<your vault>/.obsidian/plugins/tephro/`.
+3. Open **Settings → Community plugins** and enable **Tephro**.
 
-- Tephro keeps its index in a hidden `.tephro/` folder inside the vault. Obsidian does not show
-  dot-folders. Delete the folder to rebuild the index from scratch. If you sync the vault, you can
-  exclude `.tephro/`.
-- The plugin only searches. It does not create, change or delete notes.
-
-**Local access.** The server listens only on `127.0.0.1`. When the plugin starts it, it gives the
-server a new random access token each time, so other programs on your computer cannot query your
-vault through it.
-
-### Manual install
-
-1. Download `main.js`, `manifest.json` and `styles.css` from this repository's
-   [releases](https://github.com/spiffelight/tephro-obsidian/releases).
-2. Put them in `<your vault>/.obsidian/plugins/tephro/`.
-3. In Obsidian, open **Settings → Community plugins** and enable **Tephro**.
-
-### How results map to notes
-
-Tephro identifies a note by its frontmatter `id`, or else by a hash of its path in the vault. The
-plugin computes the same hash, so each result opens the exact file, also for notes with the same
-name in different folders.
-
-### Development
+## Development
 
 ```sh
 npm install
 npm run build        # type-check and bundle to main.js
 npm run dev          # rebuild on change
+npm test             # run standalone + mobile-sandbox unit tests
 ```
 
-The integration tests start a real `tephro-server` on a temporary vault and test search, related
-notes, file watching, the access token, port handling and shutdown:
+To also run the full semantic parity and live `tephro-server` integration tests:
 
 ```sh
-TEPHRO_SERVER=/path/to/tephro-server npm test
+TEPHRO_MODEL=/path/to/ember-v4-q8 TEPHRO_SERVER=/path/to/tephro-server npm test
 ```
-
-On Windows PowerShell: `$env:TEPHRO_SERVER="C:\path\to\tephro-server.exe"; npm test`.
-Without `TEPHRO_SERVER`, the tests that need the server are skipped.
 
 ## License
 

@@ -53,12 +53,62 @@
 	padding: var(--size-4-2);
 }
 
-.tephro-settings-status {
-	margin-bottom: var(--size-4-3);
+.tephro-status-card {
+	padding: var(--size-4-3) var(--size-4-4);
+	margin-bottom: var(--size-4-4);
+	border-radius: var(--radius-m);
+	background-color: var(--background-secondary);
+	border: 1px solid var(--background-modifier-border);
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
 }
 
-.tephro-error {
-	color: var(--text-error);
-	white-space: pre-wrap;
+.tephro-status-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.tephro-status-dot {
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background-color: var(--text-muted);
+	flex-shrink: 0;
+}
+
+.tephro-status-card.is-ready .tephro-status-dot {
+	background-color: var(--color-green);
+}
+
+.tephro-status-card.is-busy .tephro-status-dot {
+	background-color: var(--color-blue);
+}
+
+.tephro-status-card.is-warn .tephro-status-dot {
+	background-color: var(--color-yellow);
+}
+
+.tephro-status-card.is-error .tephro-status-dot {
+	background-color: var(--text-error);
+}
+
+.tephro-status-badge {
+	font-weight: var(--font-semibold);
+}
+
+.tephro-status-detail {
 	font-size: var(--font-ui-small);
+	color: var(--text-normal);
+	white-space: pre-wrap;
+}
+
+.tephro-status-privacy {
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+}
+
+.tephro-server-note {
+	margin-bottom: var(--size-4-3);
 }

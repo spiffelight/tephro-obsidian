@@ -3,23 +3,32 @@ import {
 	FileSystemAdapter,
 	ItemView,
 	Notice,
+	Platform,
 	Plugin,
 	PluginSettingTab,
 	Setting,
-	SettingDefinitionItem,
 	SuggestModal,
+	TAbstractFile,
 	TFile,
 	WorkspaceLeaf,
 	debounce,
+	requestUrl,
 } from "obsidian";
-import { RecallItem, TephroClient } from "./client";
+import { RecallItem, SearchBackend, TephroClient } from "./client";
+import { StaticEmbedder } from "./embedder";
+import { EmberCross } from "./ember_cross";
 import { fallbackId } from "./ids";
+import { LocalTephroEngine, VaultNoteInput } from "./local_engine";
+import { VaultBinaryStore, ensureModelBundle } from "./model_store";
 import { LaunchError, ServerProcess } from "./server";
 
 const RELEASES_URL = "https://github.com/spiffelight/tephro/releases";
 const VIEW_RELATED = "tephro-related";
 
+export type EngineMode = "builtin" | "server";
+
 interface TephroSettings {
+	engineMode: EngineMode;
 	binaryPath: string;
 	port: number;
 	autoStart: boolean;
@@ -29,6 +38,7 @@ interface TephroSettings {
 }
 
 const DEFAULTS: TephroSettings = {
+	engineMode: "builtin",
 	binaryPath: "",
 	port: 7711,
 	autoStart: true,
@@ -37,15 +47,39 @@ const DEFAULTS: TephroSettings = {
 	token: "",
 };
 
-type Status = "off" | "starting" | "ready" | "error";
+type Status = "off" | "starting" | "ready" | "keyword-only" | "error";
 
 export default class TephroPlugin extends Plugin {
 	settings: TephroSettings = { ...DEFAULTS };
 	server: ServerProcess | null = null;
+	localEngine: LocalTephroEngine | null = null;
 	status: Status = "off";
+	statusDetail = "";
 	lastError = "";
 	private statusEl: HTMLElement | null = null;
 	private idMap: Map<string, TFile> | null = null;
+	private builtinBoot: Promise<void> | null = null;
+	private bootEpoch = 0;
+	private pendingUpdates = new Set<string>();
+	private flushUpdates = debounce(() => void this.processPendingUpdates(), 500, true);
+
+	/** Mobile always runs the built-in engine; desktop respects the user's choice. */
+	effectiveMode(): EngineMode {
+		if (!Platform.isDesktopApp) return "builtin";
+		return this.settings.engineMode;
+	}
+
+	private vaultStore(): VaultBinaryStore {
+		const adapter = this.app.vault.adapter;
+		return {
+			exists: (p) => adapter.exists(p),
+			readBinary: (p) => adapter.readBinary(p),
+			writeBinary: (p, data) => adapter.writeBinary(p, data),
+			mkdir: async (p) => {
+				if (!(await adapter.exists(p))) await adapter.mkdir(p);
+			},
+		};
+	}
 
 	async onload() {
 		await this.loadSettings();
@@ -67,34 +101,75 @@ export default class TephroPlugin extends Plugin {
 			callback: () => this.activateRelatedView(),
 		});
 		this.addCommand({
+			id: "refresh-index",
+			name: "Refresh index",
+			callback: () => void this.refreshIndex(),
+		});
+		this.addCommand({
 			id: "restart-server",
 			name: "Restart server",
-			callback: () => this.restartServer(),
+			callback: () => void this.restartEngine(),
 		});
 		this.addRibbonIcon("search", "Tephro: search memory", () => new SearchModal(this.app, this).open());
 
-		// Any change to the vault's files can change the id -> file map.
-		const invalidate = () => (this.idMap = null);
-		this.registerEvent(this.app.vault.on("create", invalidate));
-		this.registerEvent(this.app.vault.on("delete", invalidate));
-		this.registerEvent(this.app.vault.on("rename", invalidate));
-		this.registerEvent(this.app.metadataCache.on("changed", invalidate));
+		// Keep id -> file map and built-in index synced as notes change.
+		const onFileChanged = (f: TAbstractFile) => {
+			this.idMap = null;
+			if (this.effectiveMode() === "builtin" && f instanceof TFile && f.extension === "md") {
+				this.pendingUpdates.add(f.path);
+				this.flushUpdates();
+			}
+		};
+		const onFileDeleted = (f: TAbstractFile) => {
+			this.idMap = null;
+			if (this.effectiveMode() === "builtin" && f instanceof TFile && f.extension === "md") {
+				this.pendingUpdates.delete(f.path);
+				this.localEngine?.removePath(f.path);
+				this.localEngine?.scheduleCacheSave(this.vaultStore());
+				this.updateReadyStatus();
+			}
+		};
+		const onFileRenamed = (f: TAbstractFile, oldPath: string) => {
+			this.idMap = null;
+			if (this.effectiveMode() === "builtin" && f instanceof TFile && f.extension === "md") {
+				this.pendingUpdates.delete(oldPath);
+				this.localEngine?.removePath(oldPath);
+				this.pendingUpdates.add(f.path);
+				this.flushUpdates();
+			}
+		};
 
-		// Obsidian may quit without awaiting onunload: do not leave the server running.
-		this.registerDomEvent(window, "beforeunload", () => this.server?.kill());
+		this.registerEvent(this.app.vault.on("create", onFileChanged));
+		this.registerEvent(this.app.vault.on("modify", onFileChanged));
+		this.registerEvent(this.app.vault.on("delete", onFileDeleted));
+		this.registerEvent(this.app.vault.on("rename", onFileRenamed));
+		this.registerEvent(this.app.metadataCache.on("changed", () => (this.idMap = null)));
+
+		// Obsidian may quit without awaiting onunload: do not leave a desktop server running.
+		if (Platform.isDesktopApp) {
+			this.registerDomEvent(window, "beforeunload", () => this.server?.kill());
+		}
 
 		this.app.workspace.onLayoutReady(() => {
-			if (this.settings.autoStart) void this.startServer();
+			void this.startEngine();
 		});
 	}
 
 	onunload() {
+		this.bootEpoch++;
+		this.localEngine?.cancelPendingSave();
 		void this.stopServer();
 	}
 
 	async loadSettings() {
 		const saved = (await this.loadData()) as Partial<TephroSettings> | null;
 		this.settings = { ...DEFAULTS, ...saved };
+		// Seamless upgrade for existing 0.1.x users who already configured tephro-server:
+		// keep them on server mode automatically; all fresh installs default to built-in.
+		if (saved && saved.engineMode === undefined) {
+			const hadServerConfig = Boolean(saved.binaryPath?.trim()) || saved.autoStart === false;
+			this.settings.engineMode = hadServerConfig ? "server" : "builtin";
+		}
 	}
 
 	async saveSettings() {
@@ -103,10 +178,28 @@ export default class TephroPlugin extends Plugin {
 
 	setStatus(s: Status, detail = "") {
 		this.status = s;
+		this.statusDetail = detail;
 		this.lastError = s === "error" ? detail : "";
-		const label = { off: "off", starting: "starting…", ready: "ready", error: "error" }[s];
-		this.statusEl?.setText(`Tephro: ${label}`);
-		this.statusEl?.setAttr("title", detail || `Tephro server ${label}`);
+		const shortLabel: Record<Status, string> = {
+			off: "off",
+			starting: detail || "setting up…",
+			ready: "ready",
+			"keyword-only": "ready (keyword mode)",
+			error: "needs attention",
+		};
+		this.statusEl?.setText(`Tephro: ${shortLabel[s]}`);
+		this.statusEl?.setAttr("title", detail || `Tephro ${shortLabel[s]}`);
+	}
+
+	private updateReadyStatus() {
+		if (this.effectiveMode() !== "builtin" || !this.localEngine) return;
+		const n = this.localEngine.noteCount;
+		const noun = n === 1 ? "note" : "notes";
+		if (this.localEngine.hasSemanticModel) {
+			this.setStatus("ready", `${n} ${noun} searchable (built-in)`);
+		} else {
+			this.setStatus("keyword-only", `${n} ${noun} searchable by keywords (offline — meaning model not downloaded yet)`);
+		}
 	}
 
 	vaultPath(): string | null {
@@ -114,42 +207,164 @@ export default class TephroPlugin extends Plugin {
 		return adapter instanceof FileSystemAdapter ? adapter.getBasePath() : null;
 	}
 
-	/** Start a server unless one is running or starting; resolves when that launch settles. */
+	async startEngine(): Promise<void> {
+		if (this.effectiveMode() === "builtin") {
+			await this.startBuiltin(false);
+		} else if (this.settings.autoStart) {
+			await this.startServer();
+		} else {
+			this.setStatus("ready", `Connected to your server on port ${this.settings.port}`);
+		}
+	}
+
+	async restartEngine(): Promise<void> {
+		this.bootEpoch++;
+		this.localEngine?.cancelPendingSave();
+		await this.stopServer();
+		this.localEngine = null;
+		this.builtinBoot = null;
+		await this.startEngine();
+	}
+
+	async refreshIndex(): Promise<void> {
+		if (this.effectiveMode() === "builtin") {
+			await this.startBuiltin(true);
+			new Notice(`Tephro: refreshed ${this.localEngine?.noteCount ?? 0} notes.`);
+		} else {
+			await this.restartServer();
+		}
+	}
+
+	/** Start (or rebuild) the zero-setup built-in engine. Works on Desktop, iOS, and Android. */
+	async startBuiltin(forceRebuild = false): Promise<void> {
+		if (this.builtinBoot && !forceRebuild) return this.builtinBoot;
+		const myEpoch = ++this.bootEpoch;
+		const boot = (async () => {
+			await this.stopServer();
+			if (myEpoch !== this.bootEpoch) return;
+
+			const engine = this.localEngine ?? new LocalTephroEngine();
+			this.localEngine = engine;
+			const store = this.vaultStore();
+
+			// Step 1: Ensure the one-time 8 MB local search model is cached (non-executable data, SHA-256 verified).
+			if (!engine.hasSemanticModel) {
+				this.setStatus("starting", "setting up local model…");
+				try {
+					const bundle = await ensureModelBundle(
+						store,
+						async (url) => {
+							const res = await requestUrl({ url, method: "GET" });
+							if (res.status >= 400) throw new Error(`HTTP ${res.status}`);
+							return res.arrayBuffer;
+						},
+						(msg) => {
+							if (myEpoch === this.bootEpoch) this.setStatus("starting", msg);
+						},
+					);
+					if (myEpoch !== this.bootEpoch) return;
+					const embedder = StaticEmbedder.fromBytes(bundle.safetensors, bundle.tokenizerJson);
+					const cross = bundle.crossWeights ? EmberCross.fromBytes(bundle.crossWeights, embedder.vocab) : null;
+					engine.setModels(embedder, cross);
+					if (bundle.downloaded) {
+						new Notice("Tephro: local search model downloaded (8 MB). Everything stays on your device.", 6000);
+					}
+				} catch (e) {
+					if (myEpoch !== this.bootEpoch) return;
+					// Never fail completely when offline: keyword search still works immediately.
+					new Notice(
+						`Tephro couldn't download the meaning model right now (${(e as Error).message}). Keyword search still works — retry anytime in Settings → Tephro.`,
+						9000,
+					);
+				}
+			}
+
+			// Step 2: Index vault notes (incremental cache makes subsequent starts near-instant).
+			const mdFiles = this.app.vault.getMarkdownFiles();
+			const inputs: VaultNoteInput[] = mdFiles.map((f) => ({
+				path: f.path,
+				basename: f.basename,
+				mtime: f.stat.mtime,
+				read: () => this.app.vault.cachedRead(f),
+			}));
+
+			this.setStatus("starting", `reading notes (0/${inputs.length})…`);
+			await engine.syncVault(
+				inputs,
+				store,
+				(done, total) => {
+					if (myEpoch === this.bootEpoch && done < total) {
+						this.setStatus("starting", `reading notes (${done}/${total})…`);
+					}
+				},
+				forceRebuild,
+			);
+			if (myEpoch !== this.bootEpoch) return;
+			this.updateReadyStatus();
+			this.refreshRelatedViews();
+		})();
+
+		this.builtinBoot = boot;
+		try {
+			await boot;
+		} finally {
+			if (this.builtinBoot === boot) this.builtinBoot = null;
+		}
+	}
+
+	private async processPendingUpdates(): Promise<void> {
+		if (!this.localEngine || this.effectiveMode() !== "builtin") return;
+		const paths = Array.from(this.pendingUpdates);
+		this.pendingUpdates.clear();
+		for (const p of paths) {
+			const af = this.app.vault.getAbstractFileByPath(p);
+			if (af instanceof TFile && af.extension === "md") {
+				try {
+					const raw = await this.app.vault.cachedRead(af);
+					this.localEngine.upsertRaw(af.path, af.basename, af.stat.mtime, raw);
+				} catch {
+					// Ignore transient read errors while a file is being saved.
+				}
+			}
+		}
+		this.localEngine.scheduleCacheSave(this.vaultStore());
+		this.updateReadyStatus();
+	}
+
+	/** Start an external desktop tephro-server (only used in External Server mode). */
 	async startServer(): Promise<void> {
+		if (!Platform.isDesktopApp) return;
 		if (this.server) return this.server.ready.catch(() => {});
 		const vault = this.vaultPath();
 		if (!vault) {
 			this.setStatus("error", "This vault is not on the local file system.");
 			return;
 		}
-		this.setStatus("starting");
-		// Keep the launch in `this.server` from the start, so stop, restart and unload reach it
-		// even while it is still indexing.
+		this.setStatus("starting", "starting desktop server…");
 		const sp = ServerProcess.launch({
 			binary: this.settings.binaryPath,
 			vault,
 			port: this.settings.port,
 			model: this.settings.modelPath,
 			neuralCross: this.settings.neuralCrossPath,
-			// The first run may download the embedding model and index every note.
 			readyTimeoutMs: 180_000,
 		});
 		this.server = sp;
 		try {
 			await sp.ready;
-			if (this.server !== sp) return; // stopped or replaced meanwhile
-			this.setStatus("ready");
+			if (this.server !== sp) return;
+			this.setStatus("ready", `Desktop server running on port ${this.settings.port}`);
 			for (const w of sp.warnings) new Notice(`Tephro: ${w}`, 10000);
 			this.refreshRelatedViews();
 		} catch (e) {
-			if (this.server !== sp) return; // a stopped launch is not an error
+			if (this.server !== sp) return;
 			this.server = null;
 			const msg = (e as Error).message;
 			this.setStatus("error", msg);
 			this.refreshRelatedViews();
 			if (e instanceof LaunchError && e.kind === "missing-binary") {
 				new Notice(
-					`Tephro: ${msg}\nDownload tephro-server from ${RELEASES_URL} and set its path in Settings → Tephro.`,
+					`Tephro: ${msg}\nSwitch back to Built-in mode in Settings → Tephro (no setup needed), or download tephro-server from ${RELEASES_URL}.`,
 					15000,
 				);
 			} else {
@@ -162,28 +377,43 @@ export default class TephroPlugin extends Plugin {
 		const s = this.server;
 		this.server = null;
 		if (s) await s.stop();
-		this.setStatus("off");
+		if (this.effectiveMode() === "server") this.setStatus("off");
 	}
 
 	async restartServer() {
+		if (this.effectiveMode() === "builtin") {
+			await this.refreshIndex();
+			return;
+		}
 		await this.stopServer();
 		if (this.settings.autoStart) await this.startServer();
 		else new Notice("Tephro: auto-start is off; the plugin connects to a server you run yourself.");
 	}
 
-	/** The client to use, or null (with a notice) when no server is reachable. */
-	async client(): Promise<TephroClient | null> {
+	/** Unified search backend for SearchModal and RelatedView (Built-in or External Server). */
+	async backend(silent = false): Promise<SearchBackend | null> {
+		if (this.effectiveMode() === "builtin") {
+			if (this.builtinBoot) await this.builtinBoot.catch(() => {});
+			if (this.localEngine) {
+				const eng = this.localEngine;
+				return { recall: async (q, opts) => eng.recall(q, opts) };
+			}
+			if (!silent) new Notice("Tephro is still getting ready. Try again in a moment.");
+			return null;
+		}
 		if (!this.settings.autoStart) {
 			return new TephroClient(this.settings.port, this.settings.token || null);
 		}
 		const sp = this.server;
 		if (sp) await sp.ready.catch(() => {});
 		if (sp && sp === this.server && sp.running) return sp.client;
-		new Notice(
-			this.status === "error"
-				? `Tephro is not running: ${this.lastError}`
-				: "Tephro is not running. Use the command 'Tephro: Restart server'.",
-		);
+		if (!silent) {
+			new Notice(
+				this.status === "error"
+					? `Tephro server isn't running: ${this.lastError}`
+					: "Tephro server isn't running. Open Settings → Tephro to restart it or switch to Built-in mode.",
+			);
+		}
 		return null;
 	}
 
@@ -260,7 +490,7 @@ class SearchModal extends SuggestModal<RecallItem> {
 
 	constructor(app: App, private plugin: TephroPlugin) {
 		super(app);
-		this.setPlaceholder("Search your vault by meaning…");
+		this.setPlaceholder("Search your notes by meaning…");
 		this.emptyStateText = "No matching notes.";
 		this.setInstructions([
 			{ command: "↵", purpose: "open" },
@@ -273,12 +503,16 @@ class SearchModal extends SuggestModal<RecallItem> {
 		const q = query.trim();
 		const my = ++this.seq;
 		if (!q) return (this.last = []);
-		await new Promise((r) => window.setTimeout(r, 200));
+		await new Promise((r) => window.setTimeout(r, 140));
 		if (my !== this.seq) return this.last;
-		const client = await this.plugin.client();
-		if (!client) return [];
+		if (this.plugin.status === "starting") {
+			this.emptyStateText = `Tephro is still getting ready (${this.plugin.statusDetail || "setting up"})…`;
+		}
+		const backend = await this.plugin.backend();
+		if (!backend) return [];
 		try {
-			const res = await client.recall(q, { k: 20 });
+			const res = await backend.recall(q, { k: 20 });
+			this.emptyStateText = "No matching notes.";
 			if (my === this.seq) this.last = res.items;
 			return this.last;
 		} catch (e) {
@@ -339,9 +573,12 @@ class RelatedView extends ItemView {
 		const body = await this.app.vault.cachedRead(file);
 		const text = body.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "").slice(0, 1500);
 		const query = `${file.basename}\n${text}`;
-		// Do not pop a notice on every file switch while the managed server is down.
-		const managedDown = this.plugin.settings.autoStart && !this.plugin.server?.running;
-		const client = managedDown ? null : await this.plugin.client();
+
+		// Do not pop a notice on every file switch while setting up or while the server is down.
+		const notReady =
+			this.plugin.status === "starting" ||
+			(this.plugin.effectiveMode() === "server" && this.plugin.settings.autoStart && !this.plugin.server?.running);
+		const backend = notReady ? null : await this.plugin.backend(true);
 		if (my !== this.seq) return;
 		root.empty();
 		root.addClass("tephro-related");
@@ -349,15 +586,18 @@ class RelatedView extends ItemView {
 		header.createSpan({ text: file.basename });
 		const btn = header.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Refresh" }, text: "↻" });
 		btn.onclick = () => this.refresh();
-		if (!client) {
+		if (!backend) {
 			root.createDiv({
 				cls: "tephro-empty",
-				text: this.plugin.status === "starting" ? "Tephro is starting…" : `Tephro is not running. ${this.plugin.lastError}`,
+				text:
+					this.plugin.status === "starting"
+						? `Tephro is getting ready (${this.plugin.statusDetail || "setting up"})…`
+						: `Tephro is not running. ${this.plugin.lastError}`,
 			});
 			return;
 		}
 		try {
-			const res = await client.recall(query, { k: 10, exclude: [this.plugin.idOf(file)] });
+			const res = await backend.recall(query, { k: 10, exclude: [this.plugin.idOf(file)] });
 			if (my !== this.seq) return;
 			const items = res.items.filter((it) => this.plugin.fileFor(it)?.path !== file.path);
 			if (!items.length) {
@@ -377,184 +617,208 @@ class RelatedView extends ItemView {
 	}
 }
 
-// Setting texts, shared by the declarative settings (Obsidian 1.13 and later) and display().
-const TEXT = {
-	about: "tephro-server",
-	binaryPath: ["tephro-server path", "Full path to the tephro-server program. Leave empty to use tephro-server from your PATH."],
-	autoStart: ["Start server automatically", "Start tephro-server for this vault when Obsidian opens, and stop it on close. Turn off to connect to a server you run yourself."],
-	port: ["Port", "Local port on 127.0.0.1. Use a different port for each open vault."],
-	modelPath: ["Embedding model folder", "Optional. Leave empty for Tephro's default lookup (or models/ember-v4-q8 next to tephro-server). Automatically enables ember-cross-v2.bin or ember-cross.bin if present."],
-	neuralCrossPath: ["Neural cross-encoder", "Optional. Enter l2 (fast, 16 MB), l6 (flagship, 23 MB), or a local EMBX0003 .bin path for higher rerank accuracy."],
-	token: ["Token", "Only if your server was started with TEPHRO_TOKEN set."],
-	restart: ["Restart server", "Restart the server with these settings."],
-} as const;
 const BINARY_PLACEHOLDER = "C:\\Tools\\tephro\\tephro-server.exe";
-
-function aboutText(): DocumentFragment {
-	return createFragment((f) => {
-		f.appendText("Tephro needs the tephro-server program on this computer. Download it from ");
-		f.createEl("a", { text: "Tephro's GitHub releases", href: RELEASES_URL });
-		f.appendText(". It indexes this vault locally; nothing leaves your computer. Its index lives in the hidden .tephro folder in the vault.");
-	});
-}
 
 function portError(n: number): string | void {
 	if (!Number.isInteger(n) || n < 1 || n > 65535) return "Enter a port from 1 to 65535.";
 }
-
-type Key = keyof TephroSettings;
 
 class TephroSettingTab extends PluginSettingTab {
 	constructor(app: App, private plugin: TephroPlugin) {
 		super(app, plugin);
 	}
 
-	private statusText(): string {
+	private friendlyStatus(): { badge: string; detail: string; cls: string } {
 		const p = this.plugin;
-		return p.status === "error" ? `Server: error. ${p.lastError}` : `Server: ${p.status}`;
+		if (p.status === "ready") {
+			return {
+				badge: "Ready",
+				detail: p.statusDetail || "Tephro is ready to search your notes.",
+				cls: "is-ready",
+			};
+		}
+		if (p.status === "keyword-only") {
+			return {
+				badge: "Ready (keyword mode)",
+				detail: p.statusDetail || "Offline right now — keyword search works, and meaning search will activate once you download the 8 MB model.",
+				cls: "is-warn",
+			};
+		}
+		if (p.status === "starting") {
+			return {
+				badge: "Setting up…",
+				detail: p.statusDetail || "Preparing your notes for search…",
+				cls: "is-busy",
+			};
+		}
+		if (p.status === "error") {
+			return {
+				badge: "Needs attention",
+				detail: p.lastError || "Something went wrong starting Tephro.",
+				cls: "is-error",
+			};
+		}
+		return { badge: "Off", detail: "Tephro is currently paused.", cls: "" };
 	}
 
-	private addRestartButton(setting: Setting, onDone: () => void) {
-		setting.addButton((b) =>
-			b.setButtonText("Restart").onClick(async () => {
-				b.setDisabled(true);
-				await this.plugin.restartServer();
-				b.setDisabled(false);
-				onDone();
-			}),
-		);
-	}
-
-	/** Obsidian 1.13 and later: settings that appear in the settings search. */
-	getSettingDefinitions(): SettingDefinitionItem<Key>[] {
-		const s = this.plugin.settings;
-		return [
-			{ name: TEXT.about, desc: aboutText(), aliases: ["tephro", "semantic search", "memory"] },
-			{
-				name: TEXT.restart[0],
-				desc: this.statusText(),
-				render: (setting) => {
-					setting.setDesc(this.statusText());
-					this.addRestartButton(setting, () => {
-						setting.setDesc(this.statusText());
-					});
-				},
-			},
-			{
-				name: TEXT.binaryPath[0],
-				desc: TEXT.binaryPath[1],
-				control: { type: "text", key: "binaryPath", placeholder: BINARY_PLACEHOLDER },
-			},
-			{ name: TEXT.autoStart[0], desc: TEXT.autoStart[1], control: { type: "toggle", key: "autoStart" } },
-			{
-				name: TEXT.port[0],
-				desc: TEXT.port[1],
-				control: { type: "number", key: "port", min: 1, max: 65535, step: 1, validate: portError },
-			},
-			{
-				name: TEXT.modelPath[0],
-				desc: TEXT.modelPath[1],
-				visible: () => s.autoStart,
-				control: { type: "text", key: "modelPath" },
-			},
-			{
-				name: TEXT.neuralCrossPath[0],
-				desc: TEXT.neuralCrossPath[1],
-				visible: () => s.autoStart,
-				control: { type: "text", key: "neuralCrossPath" },
-			},
-			{
-				name: TEXT.token[0],
-				desc: TEXT.token[1],
-				visible: () => !s.autoStart,
-				control: { type: "text", key: "token" },
-			},
-		];
-	}
-
-	getControlValue(key: string): unknown {
-		return this.plugin.settings[key as Key];
-	}
-
-	async setControlValue(key: string, value: unknown): Promise<void> {
-		const s = this.plugin.settings as unknown as Record<string, unknown>;
-		s[key] = typeof value === "string" ? value.trim() : value;
-		await this.plugin.saveSettings();
-	}
-
-	/** Obsidian before 1.13 renders the tab here. */
 	display() {
 		const { containerEl } = this;
 		containerEl.empty();
 		const s = this.plugin.settings;
+		const mode = this.plugin.effectiveMode();
 
-		const status = containerEl.createDiv({ cls: "tephro-settings-status" });
-		status.createSpan({ text: `Server: ${this.plugin.status}` });
-		if (this.plugin.status === "error") status.createDiv({ cls: "tephro-error", text: this.plugin.lastError });
+		// 1. Friendly, plain-English status card — all most users ever need to see.
+		const st = this.friendlyStatus();
+		const card = containerEl.createDiv({ cls: `tephro-status-card ${st.cls}` });
+		const titleRow = card.createDiv({ cls: "tephro-status-row" });
+		titleRow.createSpan({ cls: "tephro-status-dot" });
+		titleRow.createSpan({ cls: "tephro-status-badge", text: st.badge });
+		card.createDiv({ cls: "tephro-status-detail", text: st.detail });
+		card.createDiv({
+			cls: "tephro-status-privacy",
+			text: "Everything runs locally on your device. Your notes are never uploaded, and Tephro never edits your files.",
+		});
 
-		containerEl.createDiv({ cls: "setting-item-description" }).append(aboutText());
-
-		new Setting(containerEl)
-			.setName(TEXT.binaryPath[0])
-			.setDesc(TEXT.binaryPath[1])
-			.addText((t) =>
-				t
-					.setPlaceholder(BINARY_PLACEHOLDER)
-					.setValue(s.binaryPath)
-					.onChange(async (v) => {
-						s.binaryPath = v.trim();
-						await this.plugin.saveSettings();
-					}),
-			);
-
-		new Setting(containerEl)
-			.setName(TEXT.autoStart[0])
-			.setDesc(TEXT.autoStart[1])
-			.addToggle((t) =>
-				t.setValue(s.autoStart).onChange(async (v) => {
-					s.autoStart = v;
-					await this.plugin.saveSettings();
+		// 2. Simple primary controls for Built-in mode.
+		if (mode === "builtin") {
+			const refreshSetting = new Setting(containerEl)
+				.setName("Refresh search index")
+				.setDesc("Tephro updates automatically as you write. Click this only if you want to re-read every note from scratch.");
+			if (this.plugin.status === "keyword-only") {
+				refreshSetting.addButton((b) =>
+					b
+						.setButtonText("Download meaning model")
+						.setCta()
+						.onClick(async () => {
+							b.setDisabled(true);
+							await this.plugin.startBuiltin(true);
+							this.display();
+						}),
+				);
+			}
+			refreshSetting.addButton((b) =>
+				b.setButtonText("Refresh").onClick(async () => {
+					b.setDisabled(true);
+					await this.plugin.refreshIndex();
 					this.display();
 				}),
 			);
-
-		new Setting(containerEl)
-			.setName(TEXT.port[0])
-			.setDesc(TEXT.port[1])
-			.addText((t) =>
-				t.setValue(String(s.port)).onChange(async (v) => {
-					const n = Number(v);
-					if (!portError(n)) {
-						s.port = n;
-						await this.plugin.saveSettings();
-					}
-				}),
-			);
-
-		const [name, desc] = s.autoStart ? TEXT.modelPath : TEXT.token;
-		const field = s.autoStart ? "modelPath" : "token";
-		new Setting(containerEl)
-			.setName(name)
-			.setDesc(desc)
-			.addText((t) =>
-				t.setValue(s[field]).onChange(async (v) => {
-					s[field] = v.trim();
-					await this.plugin.saveSettings();
-				}),
-			);
-
-		if (s.autoStart) {
-			new Setting(containerEl)
-				.setName(TEXT.neuralCrossPath[0])
-				.setDesc(TEXT.neuralCrossPath[1])
-				.addText((t) =>
-					t.setValue(s.neuralCrossPath).onChange(async (v) => {
-						s.neuralCrossPath = v.trim();
-						await this.plugin.saveSettings();
-					}),
-				);
 		}
 
-		this.addRestartButton(new Setting(containerEl).setName(TEXT.restart[0]).setDesc(TEXT.restart[1]), () => this.display());
+		// 3. Optional power-user mode switcher — visible everywhere, with a clear note on mobile.
+		new Setting(containerEl).setName("Power users (optional)").setHeading();
+
+		const isDesktop = Platform.isDesktopApp;
+		new Setting(containerEl)
+			.setName("How Tephro runs")
+			.setDesc(
+				isDesktop
+					? "Leave this on Built-in — it works right away with no extra setup. Only switch to External desktop server if you have 10,000+ notes, want Tephro's heaviest neural reranker, or share this vault with AI tools like Claude or Cursor."
+					: "On phones and tablets, Tephro always runs in Built-in mode. External desktop server is only available on Windows, macOS, and Linux.",
+			)
+			.addDropdown((d) => {
+				d.addOption("builtin", "Built-in (Recommended — works right away)")
+					.addOption("server", "External desktop server (Desktop only)")
+					.setValue(isDesktop ? s.engineMode : "builtin")
+					.setDisabled(!isDesktop)
+					.onChange(async (val) => {
+						s.engineMode = val === "server" ? "server" : "builtin";
+						await this.plugin.saveSettings();
+						await this.plugin.restartEngine();
+						this.display();
+					});
+			});
+
+		// Only show server controls on desktop when the user intentionally picks External desktop server.
+		if (isDesktop && s.engineMode === "server") {
+				const serverNote = containerEl.createDiv({ cls: "setting-item-description tephro-server-note" });
+				serverNote.appendText("External server mode needs the separate tephro-server program from ");
+				serverNote.createEl("a", { text: "Tephro's GitHub releases", href: RELEASES_URL });
+				serverNote.appendText(". Not sure? Switch back to Built-in above — no extra download needed.");
+
+				new Setting(containerEl)
+					.setName("Server program path")
+					.setDesc("Full path to tephro-server on your computer. Leave empty if tephro-server is already on your PATH.")
+					.addText((t) =>
+						t
+							.setPlaceholder(BINARY_PLACEHOLDER)
+							.setValue(s.binaryPath)
+							.onChange(async (v) => {
+								s.binaryPath = v.trim();
+								await this.plugin.saveSettings();
+							}),
+					);
+
+				new Setting(containerEl)
+					.setName("Start server automatically")
+					.setDesc("Start tephro-server when this vault opens and close it when Obsidian quits. Turn off only if you run tephro-server yourself.")
+					.addToggle((t) =>
+						t.setValue(s.autoStart).onChange(async (v) => {
+							s.autoStart = v;
+							await this.plugin.saveSettings();
+							this.display();
+						}),
+					);
+
+				new Setting(containerEl)
+					.setName("Local port")
+					.setDesc("Port on your own computer (127.0.0.1). Pick a different number if you open two vaults at once.")
+					.addText((t) =>
+						t.setValue(String(s.port)).onChange(async (v) => {
+							const n = Number(v);
+							if (!portError(n)) {
+								s.port = n;
+								await this.plugin.saveSettings();
+							}
+						}),
+					);
+
+				if (s.autoStart) {
+					new Setting(containerEl)
+						.setName("Custom model folder (optional)")
+						.setDesc("Leave empty to use Tephro's default local model automatically.")
+						.addText((t) =>
+							t.setValue(s.modelPath).onChange(async (v) => {
+								s.modelPath = v.trim();
+								await this.plugin.saveSettings();
+							}),
+						);
+
+					new Setting(containerEl)
+						.setName("Extra accuracy reranker (optional)")
+						.setDesc("Leave empty for default speed, or enter l2 (fast, 16 MB), l6 (highest accuracy, 23 MB), or a local model path.")
+						.addText((t) =>
+							t.setValue(s.neuralCrossPath).onChange(async (v) => {
+								s.neuralCrossPath = v.trim();
+								await this.plugin.saveSettings();
+							}),
+						);
+				} else {
+					new Setting(containerEl)
+						.setName("Access token (optional)")
+						.setDesc("Only needed if you started tephro-server with a TEPHRO_TOKEN password.")
+						.addText((t) =>
+							t.setValue(s.token).onChange(async (v) => {
+								s.token = v.trim();
+								await this.plugin.saveSettings();
+							}),
+						);
+				}
+
+				new Setting(containerEl)
+					.setName("Apply and restart server")
+					.setDesc("Restart tephro-server with the settings above.")
+					.addButton((b) =>
+						b
+							.setButtonText("Restart")
+							.setCta()
+							.onClick(async () => {
+								b.setDisabled(true);
+								await this.plugin.restartServer();
+								b.setDisabled(false);
+								this.display();
+							}),
+					);
+		}
 	}
 }

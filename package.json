@@ -1,13 +1,13 @@
 {
 	"name": "tephro-obsidian",
-	"version": "0.1.6",
-	"description": "Obsidian plugin: local semantic search and related notes through a Tephro server.",
+	"version": "0.2.0",
+	"description": "Obsidian plugin: zero-setup local semantic search and related notes (desktop & mobile), with optional external Tephro server mode.",
 	"main": "main.js",
 	"private": true,
 	"scripts": {
 		"dev": "node esbuild.config.mjs",
 		"build": "tsc --noEmit --skipLibCheck && node esbuild.config.mjs production",
-		"test": "esbuild test/integration.test.ts --bundle --platform=node --format=cjs --log-level=warning --outfile=test/.out/integration.test.cjs && node --test test/.out/",
+		"test": "esbuild test/integration.test.ts test/standalone.test.ts --bundle --platform=node --format=cjs --log-level=warning --outdir=test/.out --out-extension:.js=.cjs && node --test test/.out/",
 		"version": "node version-bump.mjs && git add manifest.json versions.json"
 	},
 	"license": "Apache-2.0",

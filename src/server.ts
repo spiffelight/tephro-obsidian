@@ -1,10 +1,29 @@
-// Starts and stops a tephro-server child process for one vault. No Obsidian imports here.
-import { spawn, ChildProcess } from "child_process";
-import { randomBytes } from "crypto";
-import * as fs from "fs";
-import * as os from "os";
-import * as path from "path";
+// Starts and stops a desktop tephro-server child process for one vault. No Obsidian imports here.
+// All Node built-ins are required lazily so importing this module on Obsidian Mobile never crashes.
+import type { ChildProcess } from "child_process";
 import { TephroClient, TephroError, isConnRefused } from "./client";
+
+interface NodeMods {
+	cp: typeof import("child_process");
+	crypto: typeof import("crypto");
+	fs: typeof import("fs");
+	os: typeof import("os");
+	path: typeof import("path");
+}
+
+let _mods: NodeMods | null = null;
+function nodeMods(): NodeMods {
+	if (!_mods) {
+		_mods = {
+			cp: require("child_process") as typeof import("child_process"),
+			crypto: require("crypto") as typeof import("crypto"),
+			fs: require("fs") as typeof import("fs"),
+			os: require("os") as typeof import("os"),
+			path: require("path") as typeof import("path"),
+		};
+	}
+	return _mods;
+}
 
 export interface LaunchOptions {
 	binary: string; // absolute path, or "" to look up `tephro-server` on PATH
@@ -27,6 +46,7 @@ export class LaunchError extends Error {
 }
 
 export function expandHome(p: string): string {
+	const { os, path } = nodeMods();
 	return p.startsWith("~") ? path.join(os.homedir(), p.slice(1)) : p;
 }
 
@@ -46,6 +66,7 @@ export function buildServerArgs(
 	binary: string,
 	hasExplicitBinary: boolean,
 ): string[] {
+	const { fs, path } = nodeMods();
 	const args = [opts.vault, "--port", String(opts.port), "--host", "127.0.0.1"];
 	let modelDir = opts.model.trim() ? expandHome(opts.model.trim()) : "";
 	if (!modelDir && hasExplicitBinary) {
@@ -75,7 +96,14 @@ export function buildServerArgs(
 	return args;
 }
 
-const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
+const sleep = (ms: number) =>
+	new Promise<void>((r) => {
+		if (typeof window !== "undefined" && typeof window.setTimeout === "function") {
+			window.setTimeout(r, ms);
+		} else {
+			setTimeout(r, ms);
+		}
+	});
 
 /**
  * One launch of tephro-server. `launch` returns at once; `ready` settles when the server
@@ -94,8 +122,9 @@ export class ServerProcess {
 	warnings: string[] = [];
 
 	private constructor(private readonly opts: LaunchOptions) {
+		const { crypto } = nodeMods();
 		// A fresh bearer token per launch, so other local programs cannot use this vault's server.
-		this.client = new TephroClient(opts.port, randomBytes(24).toString("hex"));
+		this.client = new TephroClient(opts.port, crypto.randomBytes(24).toString("hex"));
 		this.ready = this.boot();
 		this.ready.catch(() => {}); // callers that never await `ready` must not see an unhandled rejection
 	}
@@ -115,6 +144,7 @@ export class ServerProcess {
 	}
 
 	private async boot(): Promise<void> {
+		const { cp, fs, path } = nodeMods();
 		const opts = this.opts;
 		const binary = opts.binary ? expandHome(opts.binary.trim()) : defaultBinaryName();
 		if (opts.binary && !fs.existsSync(binary)) {
@@ -146,7 +176,7 @@ export class ServerProcess {
 		const args = buildServerArgs(opts, binary, Boolean(opts.binary.trim()));
 		// Run from the binary's folder so a `models/` folder unpacked next to it is found.
 		const cwd = opts.binary ? path.dirname(binary) : undefined;
-		const child = spawn(binary, args, {
+		const child = cp.spawn(binary, args, {
 			cwd,
 			env: { ...process.env, TEPHRO_TOKEN: this.client.token ?? "" },
 			stdio: ["ignore", "pipe", "pipe"],

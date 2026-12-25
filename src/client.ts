@@ -1,7 +1,12 @@
-// Minimal HTTP client for tephro-server (same API shape as Tephro's sdk/js/index.mjs).
-// Uses Node's http module, not fetch, so the requests are not subject to browser CORS rules
-// inside Obsidian's renderer. No Obsidian imports here, so tests can run it under plain Node.
-import * as http from "http";
+// Minimal HTTP client for an external tephro-server (same API shape as Tephro's sdk/js/index.mjs).
+// Node's `http` module is loaded lazily inside `request()` so importing this file never touches
+// Node built-ins on Obsidian Mobile (iOS / Android).
+
+let _http: typeof import("http") | null = null;
+function getHttp(): typeof import("http") {
+	if (!_http) _http = require("http") as typeof import("http");
+	return _http;
+}
 
 export interface LinkedNote {
 	id: string;
@@ -33,13 +38,17 @@ export interface RecallOpts {
 	exclude?: string[];
 }
 
+export interface SearchBackend {
+	recall(query: string, opts?: RecallOpts): Promise<Recall>;
+}
+
 export class TephroError extends Error {
 	constructor(message: string, readonly status: number) {
 		super(message);
 	}
 }
 
-export class TephroClient {
+export class TephroClient implements SearchBackend {
 	constructor(
 		readonly port: number,
 		readonly token: string | null = null,
@@ -47,6 +56,7 @@ export class TephroClient {
 	) {}
 
 	private request(method: "GET" | "POST", op: string, body?: unknown, timeoutMs = 15000): Promise<unknown> {
+		const http = getHttp();
 		const payload = body === undefined ? "" : JSON.stringify(body);
 		const headers: Record<string, string | number> = {
 			"Content-Type": "application/json",

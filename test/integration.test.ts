@@ -135,7 +135,7 @@ test("a missing binary reports missing-binary", async () => {
 	);
 });
 
-test("buildServerArgs auto-detects models/ember-v4-q8 and ember-cross.bin", () => {
+test("buildServerArgs auto-detects models/ember-v4-q8 and prefers ember-cross-v2.bin over ember-cross.bin", () => {
 	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tephro-obsidian-args-"));
 	try {
 		const bin = path.join(tmp, "tephro-server.exe");
@@ -143,8 +143,11 @@ test("buildServerArgs auto-detects models/ember-v4-q8 and ember-cross.bin", () =
 		fs.mkdirSync(q8, { recursive: true });
 		fs.writeFileSync(path.join(q8, "model.safetensors"), "");
 		fs.writeFileSync(path.join(q8, "ember-cross.bin"), "");
-		const args = buildServerArgs({ vault: tmp, port: 7711, model: "" }, bin, true);
-		assert.deepEqual(args, [tmp, "--port", "7711", "--host", "127.0.0.1", "--model", q8, "--ember-cross", path.join(q8, "ember-cross.bin")]);
+		const argsV1 = buildServerArgs({ vault: tmp, port: 7711, model: "" }, bin, true);
+		assert.deepEqual(argsV1, [tmp, "--port", "7711", "--host", "127.0.0.1", "--model", q8, "--ember-cross", path.join(q8, "ember-cross.bin")]);
+		fs.writeFileSync(path.join(q8, "ember-cross-v2.bin"), "");
+		const argsV2 = buildServerArgs({ vault: tmp, port: 7711, model: "" }, bin, true);
+		assert.deepEqual(argsV2, [tmp, "--port", "7711", "--host", "127.0.0.1", "--model", q8, "--ember-cross", path.join(q8, "ember-cross-v2.bin")]);
 	} finally {
 		fs.rmSync(tmp, { recursive: true, force: true });
 	}

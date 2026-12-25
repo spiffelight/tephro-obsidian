@@ -36,8 +36,9 @@ export function defaultBinaryName(): string {
 /**
  * Build CLI arguments for tephro-server.
  * When `model` is empty and a bundled `models/ember-v4-q8` or `models/ember-v4` folder sits next to
- * the binary, select it automatically. Whenever the selected model folder contains `ember-cross.bin`,
- * pass `--ember-cross` automatically for higher recall with negligible latency overhead.
+ * the binary, select it automatically. Whenever the selected model folder contains `ember-cross-v2.bin`
+ * or `ember-cross.bin`, pass `--ember-cross` automatically (preferring v2) for higher recall with
+ * negligible latency overhead.
  */
 export function buildServerArgs(
 	opts: Pick<LaunchOptions, "vault" | "port" | "model">,
@@ -58,8 +59,13 @@ export function buildServerArgs(
 	}
 	if (modelDir) {
 		args.push("--model", modelDir);
-		const crossPath = path.join(modelDir, "ember-cross.bin");
-		if (fs.existsSync(crossPath)) args.push("--ember-cross", crossPath);
+		for (const crossFile of ["ember-cross-v2.bin", "ember-cross.bin"]) {
+			const crossPath = path.join(modelDir, crossFile);
+			if (fs.existsSync(crossPath)) {
+				args.push("--ember-cross", crossPath);
+				break;
+			}
+		}
 	}
 	return args;
 }

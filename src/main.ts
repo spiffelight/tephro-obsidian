@@ -380,7 +380,7 @@ const TEXT = {
 	binaryPath: ["tephro-server path", "Full path to the tephro-server program. Leave empty to use tephro-server from your PATH."],
 	autoStart: ["Start server automatically", "Start tephro-server for this vault when Obsidian opens, and stop it on close. Turn off to connect to a server you run yourself."],
 	port: ["Port", "Local port on 127.0.0.1. Use a different port for each open vault."],
-	modelPath: ["Embedding model folder", "Optional. Leave empty for Tephro's default model location."],
+	modelPath: ["Embedding model folder", "Optional. Leave empty for Tephro's default lookup (or models/ember-v4-q8 next to tephro-server). Automatically enables ember-cross.bin if present."],
 	token: ["Token", "Only if your server was started with TEPHRO_TOKEN set."],
 	restart: ["Restart server", "Restart the server with these settings."],
 } as const;

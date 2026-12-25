@@ -33,6 +33,37 @@ export function defaultBinaryName(): string {
 	return process.platform === "win32" ? "tephro-server.exe" : "tephro-server";
 }
 
+/**
+ * Build CLI arguments for tephro-server.
+ * When `model` is empty and a bundled `models/ember-v4-q8` or `models/ember-v4` folder sits next to
+ * the binary, select it automatically. Whenever the selected model folder contains `ember-cross.bin`,
+ * pass `--ember-cross` automatically for higher recall with negligible latency overhead.
+ */
+export function buildServerArgs(
+	opts: Pick<LaunchOptions, "vault" | "port" | "model">,
+	binary: string,
+	hasExplicitBinary: boolean,
+): string[] {
+	const args = [opts.vault, "--port", String(opts.port), "--host", "127.0.0.1"];
+	let modelDir = opts.model.trim() ? expandHome(opts.model.trim()) : "";
+	if (!modelDir && hasExplicitBinary) {
+		const binDir = path.dirname(binary);
+		for (const candidate of ["ember-v4-q8", "ember-v4"]) {
+			const dir = path.join(binDir, "models", candidate);
+			if (fs.existsSync(path.join(dir, "model.safetensors"))) {
+				modelDir = dir;
+				break;
+			}
+		}
+	}
+	if (modelDir) {
+		args.push("--model", modelDir);
+		const crossPath = path.join(modelDir, "ember-cross.bin");
+		if (fs.existsSync(crossPath)) args.push("--ember-cross", crossPath);
+	}
+	return args;
+}
+
 const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
 
 /**
@@ -101,8 +132,7 @@ export class ServerProcess {
 		}
 		this.checkStopped();
 
-		const args = [opts.vault, "--port", String(opts.port), "--host", "127.0.0.1"];
-		if (opts.model.trim()) args.push("--model", expandHome(opts.model.trim()));
+		const args = buildServerArgs(opts, binary, Boolean(opts.binary.trim()));
 		// Run from the binary's folder so a `models/` folder unpacked next to it is found.
 		const cwd = opts.binary ? path.dirname(binary) : undefined;
 		const child = spawn(binary, args, {

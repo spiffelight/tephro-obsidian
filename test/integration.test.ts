@@ -7,7 +7,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { TephroClient, TephroError, isConnRefused } from "../src/client";
 import { fallbackId } from "../src/ids";
-import { LaunchError, ServerProcess } from "../src/server";
+import { LaunchError, ServerProcess, buildServerArgs } from "../src/server";
 
 // The plugin code uses window timers, as Obsidian asks; Node has no window.
 (globalThis as { window?: unknown }).window ??= globalThis;
@@ -39,7 +39,8 @@ before(async () => {
 		byId.set(rel === "Pinned.md" ? "my-custom-id" : fallbackId(rel), rel);
 	}
 	fs.writeFileSync(path.join(vault, "Travel", "torii.png"), "");
-	server = await ServerProcess.start({ binary: BIN, vault, port: PORT, model: "", readyTimeoutMs: 120_000 });
+	const model = process.env.TEPHRO_MODEL ?? "";
+	server = await ServerProcess.start({ binary: BIN, vault, port: PORT, model, readyTimeoutMs: 120_000 });
 });
 
 after(async () => {
@@ -132,6 +133,21 @@ test("a missing binary reports missing-binary", async () => {
 		ServerProcess.start({ binary: path.join(os.tmpdir(), "no-such-tephro-server.exe"), vault: os.tmpdir(), port: PORT + 1, model: "", readyTimeoutMs: 2000 }),
 		(e) => e instanceof LaunchError && e.kind === "missing-binary",
 	);
+});
+
+test("buildServerArgs auto-detects models/ember-v4-q8 and ember-cross.bin", () => {
+	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tephro-obsidian-args-"));
+	try {
+		const bin = path.join(tmp, "tephro-server.exe");
+		const q8 = path.join(tmp, "models", "ember-v4-q8");
+		fs.mkdirSync(q8, { recursive: true });
+		fs.writeFileSync(path.join(q8, "model.safetensors"), "");
+		fs.writeFileSync(path.join(q8, "ember-cross.bin"), "");
+		const args = buildServerArgs({ vault: tmp, port: 7711, model: "" }, bin, true);
+		assert.deepEqual(args, [tmp, "--port", "7711", "--host", "127.0.0.1", "--model", q8, "--ember-cross", path.join(q8, "ember-cross.bin")]);
+	} finally {
+		fs.rmSync(tmp, { recursive: true, force: true });
+	}
 });
 
 test("stop shuts the server down and frees the port", { skip }, async () => {

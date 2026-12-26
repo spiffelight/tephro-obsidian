@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 384" width="920" height="384" role="img" aria-label="Tephro for Obsidian: search your vault by meaning and view live related notes locally on desktop and mobile">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#11131a"/>
+      <stop offset="100%" stop-color="#171923"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#f97316"/>
+      <stop offset="100%" stop-color="#a855f7"/>
+    </linearGradient>
+  </defs>
+
+  <style>
+    .font { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .hdr { font-size: 16.5px; font-weight: 700; fill: #f8fafc; }
+    .sub { font-size: 12px; fill: #94a3b8; }
+    .card-hdr { font-size: 12px; font-weight: 700; fill: #e2e8f0; }
+    .query { font-size: 13px; fill: #f8fafc; }
+    .badge-ms { font-size: 10.5px; font-weight: 600; fill: #fdba74; }
+    .res-title { font-size: 12.5px; font-weight: 700; fill: #f1f5f9; }
+    .res-score { font-size: 11px; font-weight: 700; fill: #fbbf24; }
+    .res-score-dim { font-size: 11px; font-weight: 600; fill: #94a3b8; }
+    .res-path { font-size: 10.5px; fill: #64748b; }
+    .res-snip { font-size: 11px; fill: #94a3b8; }
+    .pill { font-size: 11px; font-weight: 600; fill: #e2e8f0; }
+  </style>
+
+  <!-- Outer frame -->
+  <rect x="0" y="0" width="920" height="384" rx="14" fill="url(#bg)" stroke="#262b38" stroke-width="1.5"/>
+  <rect x="0" y="0" width="920" height="3" rx="1.5" fill="url(#accent)"/>
+
+  <!-- Header -->
+  <text x="26" y="34" class="font hdr">Tephro for Obsidian — Find Notes by Meaning, Not Exact Words</text>
+  <text x="26" y="52" class="font sub">Built-in local AI search and live related notes right inside Obsidian · Desktop &amp; Mobile</text>
+
+  <!-- Left Mockup: Search Modal -->
+  <rect x="24" y="68" width="522" height="246" rx="10" fill="#0d1017" stroke="#262b38"/>
+
+  <!-- Search Input Bar -->
+  <rect x="38" y="82" width="494" height="34" rx="7" fill="#181c26" stroke="#f97316" stroke-opacity="0.6"/>
+  <circle cx="55" cy="98" r="5" fill="none" stroke="#94a3b8" stroke-width="1.6"/>
+  <line x1="59" y1="102" x2="63" y2="106" stroke="#94a3b8" stroke-width="1.6" stroke-linecap="round"/>
+  <text x="72" y="103" class="font query">why is my laptop slow</text>
+  <rect x="444" y="89" width="78" height="20" rx="10" fill="#271c15" stroke="#f97316" stroke-opacity="0.4"/>
+  <text x="483" y="103" class="font badge-ms" text-anchor="middle">13 ms · local</text>
+
+  <!-- Result 1 (active/selected) -->
+  <rect x="38" y="126" width="494" height="58" rx="7" fill="#1d2332" stroke="#334155"/>
+  <text x="50" y="144" class="font res-title">Speeding up my PC</text>
+  <text x="520" y="144" class="font res-score" text-anchor="end">94%</text>
+  <text x="50" y="159" class="font res-path">Guides / Hardware</text>
+  <text x="50" y="174" class="font res-snip">Clean dust from fans, disable heavy startup apps, and check SSD free space…</text>
+
+  <!-- Result 2 -->
+  <rect x="38" y="190" width="494" height="54" rx="7" fill="#131722"/>
+  <text x="50" y="208" class="font res-title">Battery &amp; Thermal Tweaks</text>
+  <text x="520" y="208" class="font res-score" text-anchor="end">81%</text>
+  <text x="50" y="222" class="font res-path">Guides / Hardware</text>
+  <text x="50" y="236" class="font res-snip">Fan curves and power profiles keep laptop temperatures down under load…</text>
+
+  <!-- Result 3 -->
+  <rect x="38" y="250" width="494" height="52" rx="7" fill="#131722"/>
+  <text x="50" y="268" class="font res-title">Choosing a New SSD</text>
+  <text x="520" y="268" class="font res-score-dim" text-anchor="end">62%</text>
+  <text x="50" y="282" class="font res-path">Notes</text>
+  <text x="50" y="295" class="font res-snip">NVMe read speeds make the biggest difference for cold boot and app launch…</text>
+
+  <!-- Right Mockup: Related Notes Sidebar -->
+  <rect x="562" y="68" width="334" height="246" rx="10" fill="#0d1017" stroke="#262b38"/>
+  <text x="578" y="92" class="font card-hdr">Related notes · Kyoto trip</text>
+  <text x="880" y="92" class="font sub" text-anchor="end">↻</text>
+  <line x1="576" y1="102" x2="882" y2="102" stroke="#1e2433"/>
+
+  <!-- Related 1 -->
+  <rect x="576" y="112" width="306" height="58" rx="7" fill="#131722" stroke="#1f2536"/>
+  <text x="588" y="130" class="font res-title">Fushimi Inari</text>
+  <text x="870" y="130" class="font res-score" text-anchor="end">89%</text>
+  <text x="588" y="146" class="font res-snip">Shrine in Kyoto with thousands of vermilion</text>
+  <text x="588" y="160" class="font res-snip">torii gates along the mountain trail…</text>
+
+  <!-- Related 2 -->
+  <rect x="576" y="178" width="306" height="58" rx="7" fill="#131722" stroke="#1f2536"/>
+  <text x="588" y="196" class="font res-title">Japan Rail Pass Notes</text>
+  <text x="870" y="196" class="font res-score" text-anchor="end">74%</text>
+  <text x="588" y="212" class="font res-snip">Shinkansen reservations between Tokyo,</text>
+  <text x="588" y="226" class="font res-snip">Kyoto, and Osaka stations…</text>
+
+  <!-- Related 3 -->
+  <rect x="576" y="244" width="306" height="58" rx="7" fill="#131722" stroke="#1f2536"/>
+  <text x="588" y="262" class="font res-title">Matcha &amp; Tea Houses</text>
+  <text x="870" y="262" class="font res-score-dim" text-anchor="end">61%</text>
+  <text x="588" y="278" class="font res-snip">Uji tea shops south of Kyoto station and</text>
+  <text x="588" y="292" class="font res-snip">quiet neighborhood cafes…</text>
+
+  <!-- Bottom Feature Pills -->
+  <g>
+    <rect x="24" y="330" width="204" height="34" rx="8" fill="#181d29" stroke="#283044"/>
+    <text x="126" y="351" class="font pill" text-anchor="middle">Zero setup · works right away</text>
+
+    <rect x="242" y="330" width="218" height="34" rx="8" fill="#181d29" stroke="#283044"/>
+    <text x="351" y="351" class="font pill" text-anchor="middle">Desktop &amp; Mobile (iOS / Android)</text>
+
+    <rect x="474" y="330" width="204" height="34" rx="8" fill="#181d29" stroke="#283044"/>
+    <text x="576" y="351" class="font pill" text-anchor="middle">~8 MB local AI · ~13 ms search</text>
+
+    <rect x="692" y="330" width="204" height="34" rx="8" fill="#181d29" stroke="#283044"/>
+    <text x="794" y="351" class="font pill" text-anchor="middle">100% private · no API keys</text>
+  </g>
+</svg>

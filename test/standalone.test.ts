@@ -14,6 +14,9 @@ import { LocalTephroEngine, VaultNoteInput } from "../src/local_engine";
 import { MODEL_FILES, VaultBinaryStore, ensureModelBundle, sha256Hex } from "../src/model_store";
 import { cleanObsidian, normalize, parseFrontmatter, splitPassages, stem, words } from "../src/text";
 
+// Plugin code uses window timers per Obsidian's popout-window guideline; shim window in Node tests.
+(globalThis as { window?: unknown }).window ??= globalThis;
+
 class MemoryStore implements VaultBinaryStore {
 	files = new Map<string, Uint8Array>();
 	async exists(p: string): Promise<boolean> {

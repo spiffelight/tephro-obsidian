@@ -306,7 +306,6 @@ export function splitPassages(title: string, cleanBody: string, maxChars = 1000,
 		}
 		// Sliding window over long sections at sentence/newline/space boundaries.
 		let start = 0;
-		const step = Math.max(200, maxChars - overlap);
 		while (start < b.text.length) {
 			let end = Math.min(b.text.length, start + maxChars);
 			if (end < b.text.length) {

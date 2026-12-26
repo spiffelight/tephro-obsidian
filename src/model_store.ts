@@ -94,7 +94,7 @@ function sha256Fallback(data: Uint8Array): string {
 }
 
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
-	const subtle = globalThis.crypto?.subtle;
+	const subtle = (typeof window !== "undefined" ? window.crypto : typeof crypto !== "undefined" ? crypto : undefined)?.subtle;
 	if (subtle) {
 		try {
 			const copy = new Uint8Array(bytes.byteLength);

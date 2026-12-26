@@ -96,14 +96,7 @@ export function buildServerArgs(
 	return args;
 }
 
-const sleep = (ms: number) =>
-	new Promise<void>((r) => {
-		if (typeof window !== "undefined" && typeof window.setTimeout === "function") {
-			window.setTimeout(r, ms);
-		} else {
-			setTimeout(r, ms);
-		}
-	});
+const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
 
 /**
  * One launch of tephro-server. `launch` returns at once; `ready` settles when the server

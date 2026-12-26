@@ -56,11 +56,7 @@ interface CachedNote {
 
 function yieldFrame(): Promise<void> {
 	return new Promise((resolve) => {
-		if (typeof window !== "undefined" && typeof window.setTimeout === "function") {
-			window.setTimeout(resolve, 0);
-		} else {
-			setTimeout(resolve, 0);
-		}
+		window.setTimeout(resolve, 0);
 	});
 }
 
@@ -80,7 +76,7 @@ export class LocalTephroEngine {
 	private livePassages = 0;
 	private liveNotes = 0;
 	private dirtyCache = false;
-	private saveTimer: ReturnType<typeof setTimeout> | null = null;
+	private saveTimer: number | null = null;
 
 	setModels(embedder: StaticEmbedder, cross: EmberCross | null): void {
 		this.embedder = embedder;
@@ -289,16 +285,16 @@ export class LocalTephroEngine {
 
 	scheduleCacheSave(store: VaultBinaryStore, delayMs = 2500): void {
 		if (!this.embedder || !this.dirtyCache) return;
-		if (this.saveTimer) clearTimeout(this.saveTimer);
-		this.saveTimer = setTimeout(() => {
+		if (this.saveTimer !== null) window.clearTimeout(this.saveTimer);
+		this.saveTimer = window.setTimeout(() => {
 			this.saveTimer = null;
 			void this.saveCache(store);
 		}, delayMs);
 	}
 
 	cancelPendingSave(): void {
-		if (this.saveTimer) {
-			clearTimeout(this.saveTimer);
+		if (this.saveTimer !== null) {
+			window.clearTimeout(this.saveTimer);
 			this.saveTimer = null;
 		}
 	}
